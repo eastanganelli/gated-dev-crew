@@ -1,0 +1,23 @@
+<!-- Plantilla gated-dev-crew. Copiar al CLAUDE.md del proyecto y ajustar.
+     Reglas: comandos desde la raíz del repo. {files} = archivos cambiados (los reemplaza el agente).
+     Los *_cmd van SIN el filtro: los agentes agregan "| node {{CLAUDE_HOME}}/tools/diff-findings.js" solos.
+     sast_cmd, sca_cmd y secrets_cmd: un solo comando sin pipes (el agente lo ejecuta con diff-findings --run). sast_cmd debe emitir SARIF. "none" desactiva un chequeo. Sin sca_cmd/secrets_cmd se usan los default de sec-review. -->
+# <Proyecto> (C/C++, PlatformIO / ESP32)
+
+## Estructura
+- src/, include/, lib/: <qué hay>
+- test/: Unity (PlatformIO) — los unit tests corren en el entorno native
+
+## Comandos (gated-dev-crew)
+build_cmd: pio run -e <env>
+test_cmd: pio test -e native -f <test_dir>
+fmt_cmd: clang-format -i {files}
+lint_cmd: pio check -e <env> --skip-packages --pattern {files}
+sast_cmd: {{CLAUDE_HOME}}/tools/bin/opengrep scan --config p/c --sarif --quiet {files}
+sca_cmd: {{CLAUDE_HOME}}/tools/bin/osv-scanner scan source -r . --format json
+
+## Notas
+- pio check corre cppcheck (y clang-tidy si se configura check_tool = cppcheck, clangtidy en platformio.ini).
+  Para seguridad sumar en platformio.ini: check_flags = clangtidy: --checks=bugprone-*,cert-*,clang-analyzer-*
+- Fijar versiones exactas en lib_deps (owner/lib @ 1.2.3). osv-scanner detecta código C/C++ copiado en lib/.
+- Necesita un entorno [env:native] para que pio test corra sin placa.

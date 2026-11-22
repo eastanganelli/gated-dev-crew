@@ -5,6 +5,7 @@ node_modules/
 backups/
 *.tmp-*
 .shipwright.json
+.gated-dev-crew.json
 
 # Logs
 *.log

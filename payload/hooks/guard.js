@@ -2,16 +2,25 @@
 /*
  * Guardas globales para Claude Code: anti-loop y tope de subagentes en paralelo.
  *
- *   guard.js loop        PreToolUse Bash|Grep|Glob: bloquea la misma llamada repetida
- *                        sin que haya cambiado ningún archivo entre medio.
- *   guard.js reset       PostToolUse Edit|Write: borra los contadores de repetición.
- *   guard.js spawn-pre   PreToolUse Agent: bloquea si ya hay MAX_PARALLEL subagentes activos.
- *   guard.js spawn-done  SubagentStop: libera un cupo.
+ *   guard.js loop         PreToolUse Bash|Grep|Glob|Read: bloquea la misma llamada repetida
+ *                         sin que haya cambiado ningún archivo entre medio. En los subagentes
+ *                         del equipo, además bloquea descargas e instalaciones globales de
+ *                         herramientas: tienen que pasar por ~/.claude/tools/ensure-tools.js.
+ *   guard.js reset        PostToolUse Edit|Write: borra los contadores de repetición.
+ *   guard.js spawn-pre    PreToolUse Agent: bloquea si (activos + reservados) >= MAX_PARALLEL;
+ *                         si no, reserva un cupo por PENDING_TTL segundos.
+ *   guard.js spawn-start  SubagentStart: convierte la reserva en cupo activo (por agent_id).
+ *   guard.js spawn-done   SubagentStop: libera el cupo de ese agent_id y anota el transcript del
+ *                         subagente en ~/.claude/tools/usage-log.jsonl (lo lee usage-report.js).
+ *
+ * Un Agent rechazado o que no arranca nunca dispara SubagentStart: su reserva vence
+ * sola en PENDING_TTL y no deja el cupo tomado 15 minutos.
  *
  * Variables de entorno (opcionales):
  *   GUARD_MAX_REPEAT (3)    bloquea al llegar a la N-ésima llamada idéntica
  *   GUARD_MAX_PARALLEL (2)  subagentes simultáneos permitidos
- *   GUARD_TTL (900)         segundos tras los que un cupo se considera abandonado
+ *   GUARD_TTL (900)         segundos tras los que un cupo activo se considera abandonado
+ *   GUARD_PENDING_TTL (60)  segundos que dura una reserva sin SubagentStart
  *
  * Falla en abierto: ante cualquier error interno no bloquea nada (exit 0).
  * Bloqueo: exit 2 y mensaje por stderr (Claude lo recibe como motivo).
@@ -29,6 +38,7 @@ const num = (v, d) => {
 const MAX_REPEAT = num(process.env.GUARD_MAX_REPEAT, 3);
 const MAX_PARALLEL = num(process.env.GUARD_MAX_PARALLEL, 2);
 const TTL_MS = num(process.env.GUARD_TTL, 900) * 1000;
+const PENDING_MS = num(process.env.GUARD_PENDING_TTL, 60) * 1000;
 
 function sleep(ms) {
   try {
@@ -84,6 +94,56 @@ function withLock(file, fn) {
   }
 }
 
+// Estado de cupos: { active: { agent_id: ts }, pending: [ts] }. Descarta vencidos.
+// Formato viejo (array de timestamps) → se reinicia.
+function loadSpawns(file, now) {
+  const raw = load(file, null);
+  const st = raw && !Array.isArray(raw) && typeof raw === 'object' ? raw : {};
+  const active = {};
+  for (const [k, t] of Object.entries(st.active || {})) if (now - t < TTL_MS) active[k] = t;
+  const pending = (Array.isArray(st.pending) ? st.pending : []).filter((t) => now - t < PENDING_MS);
+  return { active, pending };
+}
+
+// Subagentes del equipo: no pueden bajar ni instalar herramientas por su cuenta.
+const CREW = new Set(['tech-leader', 'dev-coder', 'qa', 'debugger', 'sec-review', 'documenter']);
+const INSTALL_RE = new RegExp(
+  [
+    '\\bwget\\b',
+    '\\b(curl|iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\\b[^;&]*\\|\\s*(sudo\\s+)?(sh|bash|zsh|iex|pwsh|powershell)\\b',
+    '\\bcurl\\b[^|;&]*\\s(-o|-O|--output|--remote-name)\\b',
+    '\\b(Invoke-WebRequest|iwr)\\b[^|;&]*-OutFile\\b',
+    '\\b(winget|choco|scoop|brew|apt|apt-get|dnf|yum|pacman|snap)\\s+(install|add|upgrade)\\b',
+    '\\b(pip3?|pipx|uv\\s+tool)\\s+install\\b',
+    '\\b(npm|pnpm|yarn)\\s+(i|install|add)\\s+(-g|--global)\\b',
+    '\\byarn\\s+global\\s+add\\b',
+    '\\b(go|cargo)\\s+install\\b',
+    '\\bdotnet\\s+tool\\s+(install|update)\\s+(-g|--global)\\b',
+  ].join('|'),
+  'i'
+);
+
+// Registro mínimo para medir tokens por agente (usage-report.js). Nunca bloquea.
+function logUsage(p) {
+  try {
+    const dir = path.join(__dirname, '..', 'tools');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, 'usage-log.jsonl');
+    try {
+      if (fs.statSync(file).size > 5 * 1024 * 1024) fs.renameSync(file, file + '.1');
+    } catch (e) { /* no existe */ }
+    fs.appendFileSync(file, JSON.stringify({
+      ts: new Date().toISOString(),
+      session_id: p.session_id || '',
+      agent_type: p.agent_type || '',
+      agent_id: p.agent_id || '',
+      agent_transcript_path: p.agent_transcript_path || '',
+      transcript_path: p.transcript_path || '',
+      cwd: p.cwd || '',
+    }) + '\n');
+  } catch (e) { /* falla en abierto */ }
+}
+
 function block(msg) {
   process.stderr.write(msg + '\n');
   process.exit(2);
@@ -91,6 +151,16 @@ function block(msg) {
 
 const modes = {
   loop(p) {
+    if (p.tool_name === 'Bash' && CREW.has(String(p.agent_type || ''))) {
+      const cmd = String((p.tool_input || {}).command || '');
+      if (INSTALL_RE.test(cmd)) {
+        block(
+          'BLOQUEADO: los agentes no descargan ni instalan herramientas por su cuenta. ' +
+          'Usar: node "' + path.join(__dirname, '..', 'tools', 'ensure-tools.js').replace(/\\/g, '/') + '" <herramienta> (opengrep, osv-scanner, gitleaks). ' +
+          'Si no está ahí → reportar BLOCKED: falta <herramienta>.'
+        );
+      }
+    }
     const agent = String(p.agent_id || 'main');
     const raw = String(p.tool_name || '') + JSON.stringify(p.tool_input || {});
     const key = agent + ':' + crypto.createHash('sha1').update(raw).digest('hex');
@@ -117,31 +187,46 @@ const modes = {
   'spawn-pre'(p) {
     const file = statePath(p.session_id, 'spawns.json');
     const now = Date.now();
-    const active = withLock(file, () => {
-      const list = load(file, []).filter((t) => now - t < TTL_MS);
-      if (list.length >= MAX_PARALLEL) {
-        save(file, list);
-        return list.length;
-      }
-      list.push(now);
-      save(file, list);
-      return -1;
+    const busy = withLock(file, () => {
+      const st = loadSpawns(file, now);
+      const n = Object.keys(st.active).length + st.pending.length;
+      if (n < MAX_PARALLEL) st.pending.push(now);
+      save(file, st);
+      return n < MAX_PARALLEL ? -1 : n;
     });
-    if (active >= 0) {
+    if (busy >= 0) {
       block(
-        'BLOQUEADO: ya hay ' + active + ' subagentes activos (máximo ' + MAX_PARALLEL + '). ' +
+        'BLOQUEADO: ya hay ' + busy + ' subagentes activos (máximo ' + MAX_PARALLEL + '). ' +
         'Esperar a que termine uno y relanzar.'
       );
     }
   },
 
-  'spawn-done'(p) {
+  'spawn-start'(p) {
     const file = statePath(p.session_id, 'spawns.json');
     const now = Date.now();
     withLock(file, () => {
-      const list = load(file, []).filter((t) => now - t < TTL_MS);
-      list.shift();
-      save(file, list);
+      const st = loadSpawns(file, now);
+      st.pending.shift();
+      st.active[String(p.agent_id || 'anon-' + now)] = now;
+      save(file, st);
+    });
+  },
+
+  'spawn-done'(p) {
+    logUsage(p);
+    const file = statePath(p.session_id, 'spawns.json');
+    const now = Date.now();
+    withLock(file, () => {
+      const st = loadSpawns(file, now);
+      const id = String(p.agent_id || '');
+      if (id && st.active[id]) delete st.active[id];
+      else {
+        // sin agent_id reconocible: liberar el más viejo
+        const oldest = Object.keys(st.active).sort((a, b) => st.active[a] - st.active[b])[0];
+        if (oldest) delete st.active[oldest];
+      }
+      save(file, st);
     });
   },
 };

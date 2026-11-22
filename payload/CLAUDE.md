@@ -1,10 +1,13 @@
 # Reglas globales
 
 ## Agentes
-Solo estos: `tech-leader` (orquestador), `dev-coder`, `qa-test-author`, `qa-test-runner`, `debugger`, `documenter`.
+Solo estos: `tech-leader` (orquestador), `dev-coder`, `qa`, `debugger`, `sec-review`, `documenter`.
 Nunca Explore, Plan, general-purpose ni otros integrados.
 Los subagentes se invocan por nombre y solo desde `tech-leader` (CLI: `claude --agent tech-leader`) o desde la skill `/pipeline` (Desktop). Máximo 2 a la vez.
 Comandos de build/test/lint y estructura: en el CLAUDE.md de cada proyecto.
+
+## Herramientas
+Opengrep, osv-scanner y gitleaks viven en `{{CLAUDE_HOME}}/tools/bin/`. Para ver solo lo nuevo: `<herramienta> | node {{CLAUDE_HOME}}/tools/diff-findings.js`. Si falta una: `node {{CLAUDE_HOME}}/tools/ensure-tools.js <herramienta>` una sola vez. Nunca instalar con curl, wget, winget, pip, npm -g ni similares. Si ensure-tools falla → reportar `BLOCKED: falta <herramienta>`.
 
 ## Ahorro de tokens
 Búsqueda

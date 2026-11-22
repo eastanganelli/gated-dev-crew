@@ -1,0 +1,23 @@
+<!-- Plantilla gated-dev-crew. Copiar al CLAUDE.md del proyecto y ajustar.
+     Reglas: comandos desde la raíz del repo. {files} = archivos cambiados (los reemplaza el agente).
+     Los *_cmd van SIN el filtro: los agentes agregan "| node {{CLAUDE_HOME}}/tools/diff-findings.js" solos.
+     sast_cmd, sca_cmd y secrets_cmd: un solo comando sin pipes (el agente lo ejecuta con diff-findings --run). sast_cmd debe emitir SARIF. "none" desactiva un chequeo. Sin sca_cmd/secrets_cmd se usan los default de sec-review. -->
+# <Proyecto> (Flutter / Dart)
+
+## Estructura
+- lib/: <qué hay>
+- test/: flutter_test
+
+## Comandos (gated-dev-crew)
+build_cmd: flutter analyze --no-pub --no-fatal-infos --no-fatal-warnings
+test_cmd: flutter test {files}
+fmt_cmd: dart format {files}
+lint_cmd: dart analyze --format=machine
+sast_cmd: none
+sca_cmd: {{CLAUDE_HOME}}/tools/bin/osv-scanner scan source -L pubspec.lock --format json
+
+## Notas
+- analysis_options.yaml con flutter_lints o very_good_analysis.
+- Opengrep no tiene reglas maduras para Dart: la seguridad sale de los tests de qa, de sec-review
+  en tasks sensibles y de gitleaks (secretos, siempre activo).
+- build_cmd usa analyze porque compila el análisis completo en segundos; flutter build es lento para cada task.

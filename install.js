@@ -1,14 +1,14 @@
 #!/usr/bin/env node
 'use strict';
 /*
- * Instalador de Shipwright. Sin dependencias, solo Node >= 16.
+ * Instalador de Gated Dev Crew. Sin dependencias, solo Node >= 16.
  *
  *   node install.js              instala
  *   node install.js --dry-run    muestra qué haría, sin escribir nada
  *   node install.js --uninstall  revierte lo instalado
  *   node install.js --help
  *
- * Opciones: --target <dir>  --no-settings  --no-claude-md  --no-read-deny
+ * Opciones: --target <dir>  --no-settings  --no-claude-md  --no-read-deny  --tools
  */
 const fs = require('fs');
 const os = require('os');
@@ -17,9 +17,13 @@ const path = require('path');
 const ROOT = __dirname;
 const PAYLOAD = path.join(ROOT, 'payload');
 const SPECIAL = new Set(['CLAUDE.md', 'settings.fragment.json']);
-const MD_START = '<!-- shipwright:start -->';
-const MD_END = '<!-- shipwright:end -->';
-const MANIFEST = '.shipwright.json';
+const SHARED_DIR = 'shared'; // fragmentos que se incrustan en otros archivos, no se copian
+const CORE_TOKEN = '{{TECH_LEADER_CORE}}';
+const MD_START = '<!-- gated-dev-crew:start -->';
+const MD_END = '<!-- gated-dev-crew:end -->';
+const MANIFEST = '.gated-dev-crew.json';
+// Nombre anterior del proyecto: se reconoce para migrar instalaciones viejas sin duplicar.
+const LEGACY = { start: '<!-- shipwright:start -->', end: '<!-- shipwright:end -->', manifest: '.shipwright.json' };
 
 const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
@@ -32,11 +36,14 @@ if (has('--help') || has('-h')) {
   console.log(`Uso: node install.js [opciones]
 
   --dry-run        Muestra los cambios sin escribir nada
-  --uninstall      Quita lo instalado (agentes, skill, hook, reglas, settings)
+  --uninstall      Quita lo instalado (agentes, skill, hook, reglas, settings).
+                   Los binarios de tools/ se quitan aparte: ensure-tools.js --remove
   --target <dir>   Carpeta de config de Claude (default: ~/.claude o $CLAUDE_CONFIG_DIR)
   --no-settings    No toca settings.json (los hooks y denies no se instalan)
   --no-claude-md   No toca CLAUDE.md
-  --no-read-deny   No agrega los deny de Read (lockfiles, node_modules, etc.)`);
+  --no-read-deny   No agrega los deny de Read (lockfiles, node_modules, etc.)
+  --tools          Al terminar, instala opengrep, osv-scanner y gitleaks
+                   (tools/ensure-tools.js; también se puede correr después a mano)`);
   process.exit(0);
 }
 
@@ -47,10 +54,30 @@ const CLAUDE_DIR = path.resolve(
 const BACKUP_DIR = path.join(
   CLAUDE_DIR,
   'backups',
-  'shipwright-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
+  'gated-dev-crew-' + new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
 );
 const log = (m) => console.log((DRY ? '[dry-run] ' : '') + m);
 const fwd = (p) => p.replace(/\\/g, '/');
+
+// ---------------------------------------------------------------- rutas portables
+// Nada de rutas absolutas de esta máquina en settings.json ni en los agentes:
+//  - 'home': carpeta por defecto → hooks con "$HOME/.claude/…" (sh, Git Bash y PowerShell
+//            expanden $HOME) y agentes con "~/.claude/…".
+//  - 'env' : carpeta tomada de CLAUDE_CONFIG_DIR → "$CLAUDE_CONFIG_DIR/…" (hooks con shell bash).
+//  - 'abs' : --target a otra carpeta → ruta absoluta (no hay forma portable), con aviso.
+const samePath = (a, b) => {
+  const x = path.resolve(a);
+  const y = path.resolve(b);
+  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+};
+const HOME_OK = !process.env.HOME || samePath(process.env.HOME, os.homedir());
+const PATH_MODE =
+  samePath(CLAUDE_DIR, path.join(os.homedir(), '.claude')) && HOME_OK
+    ? 'home'
+    : process.env.CLAUDE_CONFIG_DIR && !optVal('--target') && samePath(CLAUDE_DIR, process.env.CLAUDE_CONFIG_DIR)
+      ? 'env'
+      : 'abs';
+const CLAUDE_HOME_REF = { home: '~/.claude', env: '$CLAUDE_CONFIG_DIR', abs: fwd(CLAUDE_DIR) }[PATH_MODE];
 
 function walk(dir, base = dir) {
   const out = [];
@@ -85,41 +112,70 @@ function readJson(file) {
 }
 
 const manifestPath = path.join(CLAUDE_DIR, MANIFEST);
+const legacyManifestPath = path.join(CLAUDE_DIR, LEGACY.manifest);
 const loadManifest = () => {
-  try {
-    return readJson(manifestPath);
-  } catch (e) {
-    return {};
+  for (const f of [manifestPath, legacyManifestPath]) {
+    try {
+      if (fs.existsSync(f)) return readJson(f);
+    } catch (e) { /* siguiente */ }
   }
+  return {};
 };
 
+// Incrusta payload/shared/tech-leader-core.md donde aparezca {{TECH_LEADER_CORE}}.
+// Así tech-leader.md y la skill /pipeline no se desincronizan.
+// y reemplaza {{CLAUDE_HOME}} por la referencia portable a la carpeta de config.
+const HOME_TOKEN = '{{CLAUDE_HOME}}';
+function renderText(txt) {
+  if (txt.includes(CORE_TOKEN)) {
+    const core = fs.readFileSync(path.join(PAYLOAD, SHARED_DIR, 'tech-leader-core.md'), 'utf8').trim();
+    txt = txt.split(CORE_TOKEN).join(core);
+  }
+  return txt.split(HOME_TOKEN).join(CLAUDE_HOME_REF);
+}
+function render(rel) {
+  const buf = fs.readFileSync(path.join(PAYLOAD, rel));
+  if (!/\.md$/i.test(rel)) return buf;
+  const txt = buf.toString('utf8');
+  if (!txt.includes(CORE_TOKEN) && !txt.includes(HOME_TOKEN)) return buf;
+  return Buffer.from(renderText(txt), 'utf8');
+}
+
 function mdBlock() {
-  const body = fs.readFileSync(path.join(PAYLOAD, 'CLAUDE.md'), 'utf8').trim();
+  const body = renderText(fs.readFileSync(path.join(PAYLOAD, 'CLAUDE.md'), 'utf8')).trim();
   return MD_START + '\n' + body + '\n' + MD_END + '\n';
 }
-const stripBlock = (txt) =>
-  txt.replace(new RegExp('\\n*' + MD_START + '[\\s\\S]*?' + MD_END + '\\n?', 'g'), '\n').replace(/^\n+/, '');
+const stripOne = (txt, a, b) => txt.replace(new RegExp('\\n*' + a + '[\\s\\S]*?' + b + '\\n?', 'g'), '\n');
+const stripBlock = (txt) => stripOne(stripOne(txt, MD_START, MD_END), LEGACY.start, LEGACY.end).replace(/^\n+/, '');
 
 const sameCmd = (a, b) => fwd(String(a)).toLowerCase() === fwd(String(b)).toLowerCase();
 
 function hookCommand(mode) {
+  if (PATH_MODE === 'home') return 'node "$HOME/.claude/hooks/guard.js" ' + mode;
+  if (PATH_MODE === 'env') return 'node "$CLAUDE_CONFIG_DIR/hooks/guard.js" ' + mode;
   return 'node "' + fwd(path.join(CLAUDE_DIR, 'hooks', 'guard.js')) + '" ' + mode;
 }
+// Hooks de guard.js de instalaciones anteriores (cualquier ruta) → se reemplazan, no se duplican.
+const isOurHook = (cmd) => /guard\.js"?\s+(loop|reset|spawn-pre|spawn-start|spawn-done)\s*$/.test(String(cmd || ''));
 
 // ---------------------------------------------------------------- install
 function install() {
   if (!fs.existsSync(PAYLOAD)) throw new Error('Falta la carpeta payload/ junto a install.js');
   log('Destino: ' + CLAUDE_DIR);
+  log('Rutas: ' + (PATH_MODE === 'home' ? '$HOME/.claude (portable)' : PATH_MODE === 'env' ? '$CLAUDE_CONFIG_DIR (portable)' : 'absolutas'));
+  if (PATH_MODE === 'abs') {
+    console.log('AVISO: --target apunta a una carpeta que no es ~/.claude ni $CLAUDE_CONFIG_DIR: los hooks y agentes quedan con la ruta absoluta de esta máquina.');
+  }
   const manifest = { version: 1, files: [], denyAdded: [], hooksAdded: [], claudeMd: false };
   const prev = loadManifest();
 
   // 1. archivos (agentes, skill, hook)
   for (const rel of walk(PAYLOAD)) {
-    if (SPECIAL.has(rel)) continue;
-    const src = path.join(PAYLOAD, rel);
+    if (SPECIAL.has(rel) || fwd(rel).startsWith(SHARED_DIR + '/')) continue;
+    const content = render(rel);
     const dst = path.join(CLAUDE_DIR, rel);
     manifest.files.push(fwd(rel));
-    if (fs.existsSync(dst) && fs.readFileSync(dst).equals(fs.readFileSync(src))) {
+    if (fs.existsSync(dst) && fs.readFileSync(dst).equals(content)) {
       log('sin cambios: ' + fwd(rel));
       continue;
     }
@@ -127,7 +183,24 @@ function install() {
     log('copia: ' + fwd(rel));
     if (!DRY) {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
-      fs.copyFileSync(src, dst);
+      fs.writeFileSync(dst, content);
+    }
+  }
+
+  // 1b. archivos de una versión anterior que ya no existen en payload (p. ej. agentes renombrados)
+  for (const rel of prev.files || []) {
+    if (manifest.files.includes(rel)) continue;
+    const f = path.join(CLAUDE_DIR, rel);
+    if (!fs.existsSync(f)) continue;
+    backup(f);
+    log('quita (ya no existe en esta versión): ' + rel);
+    if (!DRY) {
+      fs.unlinkSync(f);
+      let d = path.dirname(f);
+      while (d !== CLAUDE_DIR && fs.existsSync(d) && fs.readdirSync(d).length === 0) {
+        fs.rmdirSync(d);
+        d = path.dirname(d);
+      }
     }
   }
 
@@ -170,13 +243,33 @@ function install() {
     }
 
     settings.hooks = settings.hooks || {};
+    // Migración: quitar nuestros hooks anteriores cuyo comando ya no es el actual (p. ej. ruta absoluta vieja).
+    const prevCmds = (prev.hooksAdded || []).map((h) => h.command);
+    for (const [event, groups] of Object.entries(settings.hooks)) {
+      if (!Array.isArray(groups)) continue;
+      for (const g of groups) {
+        g.hooks = (g.hooks || []).filter((h) => {
+          const ours = prevCmds.some((c) => sameCmd(c, h.command)) && isOurHook(h.command);
+          const wanted = (frag.hooks[event] || []).some((it) => sameCmd(hookCommand(it.command), h.command));
+          return !ours || wanted;
+        });
+      }
+      settings.hooks[event] = groups.filter((g) => (g.hooks || []).length);
+      if (!settings.hooks[event].length) delete settings.hooks[event];
+    }
     for (const [event, items] of Object.entries(frag.hooks)) {
       const groups = (settings.hooks[event] = settings.hooks[event] || []);
       for (const it of items) {
         const command = hookCommand(it.command);
-        const exists = groups.some((g) => (g.hooks || []).some((h) => sameCmd(h.command, command)));
-        if (exists) continue;
-        const group = { hooks: [{ type: 'command', command }] };
+        const existing = groups.find((g) => (g.hooks || []).some((h) => sameCmd(h.command, command)));
+        if (existing) {
+          // reinstalación: actualizar el matcher si cambió (solo si el grupo es solo nuestro)
+          if (it.matcher && existing.matcher !== it.matcher && existing.hooks.length === 1) existing.matcher = it.matcher;
+          continue;
+        }
+        const hook = { type: 'command', command };
+        if (PATH_MODE === 'env') hook.shell = 'bash'; // $CLAUDE_CONFIG_DIR no existe así en PowerShell
+        const group = { hooks: [hook] };
         if (it.matcher) group.matcher = it.matcher;
         groups.push(group);
         manifest.hooksAdded.push({ event, command });
@@ -185,8 +278,10 @@ function install() {
 
     // conservar lo agregado por una instalación previa (no se pierde al reinstalar)
     manifest.denyAdded = [...new Set([...(prev.denyAdded || []), ...manifest.denyAdded])];
+    // solo los que siguen presentes (los migrados ya no están)
+    const present = (h) => ((settings.hooks || {})[h.event] || []).some((g) => (g.hooks || []).some((x) => sameCmd(x.command, h.command)));
     manifest.hooksAdded = [
-      ...(prev.hooksAdded || []),
+      ...(prev.hooksAdded || []).filter(present),
       ...manifest.hooksAdded.filter((h) => !(prev.hooksAdded || []).some((p) => p.event === h.event && sameCmd(p.command, h.command))),
     ];
 
@@ -203,6 +298,22 @@ function install() {
   }
 
   writeAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
+  if (fs.existsSync(legacyManifestPath)) {
+    log('migra manifiesto: ' + LEGACY.manifest + ' → ' + MANIFEST);
+    if (!DRY) fs.unlinkSync(legacyManifestPath);
+  }
+
+  if (has('--tools') && !DRY) {
+    console.log('\nHerramientas:');
+    const r = require('child_process').spawnSync(
+      process.execPath,
+      [path.join(CLAUDE_DIR, 'tools', 'ensure-tools.js'), '--dir', path.join(CLAUDE_DIR, 'tools')],
+      { stdio: 'inherit' }
+    );
+    if (r.status !== 0) console.log('Algunas herramientas fallaron; reintentá con: node "' + fwd(path.join(CLAUDE_DIR, 'tools', 'ensure-tools.js')) + '"');
+  } else if (!has('--tools')) {
+    console.log('\nHerramientas de análisis: node "' + fwd(path.join(CLAUDE_DIR, 'tools', 'ensure-tools.js')) + '"  (o reinstalar con --tools)');
+  }
 
   console.log('\nListo. Reiniciá Claude Code y probá:');
   console.log('  claude --agent tech-leader     (CLI)');
@@ -266,7 +377,7 @@ function uninstall() {
     }
   }
 
-  if (!DRY && fs.existsSync(manifestPath)) fs.unlinkSync(manifestPath);
+  for (const f of [manifestPath, legacyManifestPath]) if (!DRY && fs.existsSync(f)) fs.unlinkSync(f);
   console.log('\nDesinstalado.');
 }
 

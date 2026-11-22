@@ -1,8 +1,8 @@
 {
-  "name": "shipwright",
+  "name": "gated-dev-crew",
   "version": "1.0.0",
-  "description": "Shipwright: equipo de subagentes para Claude Code. Plan → código → tests → fix → docs, con un Tech Leader que delega.",
-  "bin": { "shipwright": "install.js" },
+  "description": "Gated Dev Crew: equipo de subagentes para Claude Code. Plan → código → tests → fix → docs, con un Tech Leader que delega.",
+  "bin": { "gated-dev-crew": "install.js" },
   "scripts": { "install-agents": "node install.js", "uninstall-agents": "node install.js --uninstall" },
   "engines": { "node": ">=16" },
   "license": "MIT",

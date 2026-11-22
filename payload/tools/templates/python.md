@@ -1,0 +1,21 @@
+<!-- Plantilla gated-dev-crew. Copiar al CLAUDE.md del proyecto y ajustar.
+     Reglas: comandos desde la raíz del repo. {files} = archivos cambiados (los reemplaza el agente).
+     Los *_cmd van SIN el filtro: los agentes agregan "| node {{CLAUDE_HOME}}/tools/diff-findings.js" solos.
+     sast_cmd, sca_cmd y secrets_cmd: un solo comando sin pipes (el agente lo ejecuta con diff-findings --run). sast_cmd debe emitir SARIF. "none" desactiva un chequeo. Sin sca_cmd/secrets_cmd se usan los default de sec-review. -->
+# <Proyecto> (Python)
+
+## Estructura
+- src/<paquete>/: <qué hay>
+- tests/: pytest
+
+## Comandos (gated-dev-crew)
+build_cmd: python -m compileall -q src
+test_cmd: python -m pytest -q {files}
+fmt_cmd: ruff format {files}
+lint_cmd: ruff check --output-format concise {files}
+sast_cmd: {{CLAUDE_HOME}}/tools/bin/opengrep scan --config p/python --sarif --quiet {files}
+sca_cmd: {{CLAUDE_HOME}}/tools/bin/osv-scanner scan source -r . --format json
+
+## Notas
+- En pyproject.toml, [tool.ruff.lint] select = ["E", "F", "B", "S"] — "S" son las reglas de seguridad (equivalen a bandit).
+- SCA necesita versiones resueltas: uv.lock, poetry.lock o requirements.txt con versiones fijas.

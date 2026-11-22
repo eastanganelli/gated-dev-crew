@@ -29,11 +29,14 @@
   },
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash|Grep|Glob", "command": "loop" },
+      { "matcher": "Bash|Grep|Glob|Read", "command": "loop" },
       { "matcher": "Agent|Task", "command": "spawn-pre" }
     ],
     "PostToolUse": [
       { "matcher": "Edit|Write", "command": "reset" }
+    ],
+    "SubagentStart": [
+      { "command": "spawn-start" }
     ],
     "SubagentStop": [
       { "command": "spawn-done" }

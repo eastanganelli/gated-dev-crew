@@ -1,0 +1,23 @@
+<!-- Plantilla gated-dev-crew. Copiar al CLAUDE.md del proyecto y ajustar.
+     Reglas: comandos desde la raíz del repo. {files} = archivos cambiados (los reemplaza el agente).
+     Los *_cmd van SIN el filtro: los agentes agregan "| node {{CLAUDE_HOME}}/tools/diff-findings.js" solos.
+     sast_cmd, sca_cmd y secrets_cmd: un solo comando sin pipes (el agente lo ejecuta con diff-findings --run). sast_cmd debe emitir SARIF. "none" desactiva un chequeo. Sin sca_cmd/secrets_cmd se usan los default de sec-review. -->
+# <Proyecto> (Unity)
+
+## Estructura
+- Assets/Scripts/: <qué hay>
+- Assets/Tests/EditMode/, Assets/Tests/PlayMode/: Unity Test Framework
+
+## Comandos (gated-dev-crew)
+build_cmd: dotnet build <Proyecto>.sln -nologo -v q -clp:NoSummary
+test_cmd: "<ruta a Unity>" -batchmode -nographics -projectPath . -runTests -testPlatform EditMode -testResults TestResults/editmode.xml -logFile -
+fmt_cmd: dotnet format <Proyecto>.sln --include {files}
+lint_cmd: dotnet build <Proyecto>.sln -nologo -v q -clp:NoSummary
+sast_cmd: {{CLAUDE_HOME}}/tools/bin/opengrep scan --config p/csharp --sarif --quiet {files}
+sca_cmd: none
+
+## Notas
+- build_cmd/lint_cmd usan los .csproj que genera Unity (Preferences → External Tools → Regenerate project files).
+- Agregar Microsoft.Unity.Analyzers para reglas específicas de Unity.
+- -runTests sale solo al terminar: no agregar -quit. El resultado queda en TestResults/editmode.xml.
+- Paquetes UPM: fijar versiones en Packages/manifest.json; no hay SCA confiable para UPM.
