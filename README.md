@@ -6,20 +6,23 @@
 
 | Pieza | Destino (`~/.claude/`) | Función |
 |---|---|---|
-| `tech-leader` | `agents/` | Orquestador: planifica, descompone en tasks, delega. No escribe código. |
+| `tech-leader` | `agents/` | Orquestador: planifica, divide en tasks y fases, delega y lleva el plan en `.gdc/plan.md`. No escribe código. |
 | `dev-coder` | `agents/` | Implementa un task; formatea y corrige el lint de sus propias líneas. |
 | `qa` | `agents/` | Modo `write+run`: pocos tests (aceptación, bordes, OWASP Top 10:2025) solo si hubo comportamiento nuevo, y los corre. Modo `run`: solo corre los tests afectados. |
 | `debugger` | `agents/` | Fix mínimo de causa raíz y verificación propia con los tests afectados. Nunca toca tests. |
 | `sec-review` | `agents/` | SAST (Opengrep), secretos (gitleaks), SCA (osv-scanner) y lint, filtrados al diff. Una vez al final y en tasks sensibles. No edita. |
 | `documenter` | `agents/` | Actualiza documentación, una sola vez al final del plan. |
 | skill `/pipeline` | `skills/pipeline/` | Hace que la sesión actual actúe como Tech Leader (útil en Desktop). |
-| `guard.js` | `hooks/` | Bloquea llamadas idénticas repetidas (Bash/Grep/Glob/Read) y limita a 2 subagentes simultáneos (conteo por `agent_id`). |
+| `guard.js` | `hooks/` | Bloquea llamadas idénticas repetidas y limita a 2 subagentes simultáneos. Limita la escritura del Tech Leader a `.gdc/`, avisa cuando su contexto crece demasiado y, al abrir un chat, le indica si hay un plan en curso. |
+| `gdc-run.js` | `tools/` | Ejecuta un plan fase por fase, cada fase en una sesión nueva de Claude Code, sin intervención. |
 | `ensure-tools.js` | `tools/` | Instala y actualiza Opengrep (SAST), osv-scanner (SCA) y gitleaks (secretos) desde los releases oficiales de GitHub. |
 | `diff-findings.js` | `tools/` | Filtra la salida de cualquier herramienta (SARIF, JSON de osv-scanner o líneas de linter) y deja solo lo que cae en líneas agregadas, incluidos archivos nuevos. |
 | `usage-report.js` | `tools/` | Tokens y costo estimado por agente y modelo, a partir de los transcripts. |
 | Plantillas | `tools/templates/` | `CLAUDE.md` de proyecto para .NET, Unity, C++/PlatformIO, Flutter, JS/TS y Python. |
 | Reglas globales | bloque en `CLAUDE.md` | Solo estos agentes, ahorro de tokens. |
 | Permisos | merge en `settings.json` | Deniega agentes built-in (Explore, Plan, general-purpose…) y lecturas de lockfiles/`node_modules`/builds. |
+
+> **Configuración**: cómo ajustar límites, comandos, permisos, modelos e instrucciones de forma global o por proyecto, sin tocar código → [docs/CONFIGURACION.md](docs/CONFIGURACION.md).
 
 ## Requisitos
 
@@ -76,7 +79,7 @@ Quedan en `~/.claude/tools/bin/`.
 - **Última versión estable con espera mínima**: ignora drafts y prereleases, e instala el release más nuevo con al menos 7 días publicado (`--min-age-days N`, `0` = la última). Un release comprometido suele retirarse en horas o días.
 - **Verificación**: SHA-256 contra el digest de GitHub y contra el archivo de checksums del release (si existe); tienen que coincidir. Opengrep además se verifica con su firma Sigstore si `cosign` está instalado (`--require-signature` lo vuelve obligatorio).
 - **Sin romper lo que anda**: prueba `--version` antes de reemplazar; si falla, queda la versión anterior.
-- Busca versiones nuevas como mucho una vez por semana (`--update` fuerza). Respeta `HTTPS_PROXY`; con `GITHUB_TOKEN` evita el límite de la API.
+- Busca versiones nuevas como mucho una vez por semana (`--update` fuerza). Respeta `HTTPS_PROXY`; con `GITHUB_TOKEN` evita el límite de la API. Estas variables se pueden poner en el bloque `env` de `settings.json` (global o del proyecto): ver [docs/CONFIGURACION.md](docs/CONFIGURACION.md#2-variables-de-entorno).
 - Los subagentes del equipo no pueden instalar por su cuenta: `guard.js` les bloquea `curl -o`, `wget`, `curl | sh`, `winget`/`pip`/`npm -g`/`go install` y similares, y les indica usar `ensure-tools.js`.
 
 ### Solo lo nuevo: `diff-findings.js`
@@ -127,6 +130,32 @@ Flujo:
 3. Cierre: un `sec-review` sobre todo el cambio (SCA solo si cambiaron dependencias). Las vulnerabilidades de dependencias se listan para que decidas vos; los secretos encontrados se marcan para rotar. Después, un solo `documenter` si hubo cambio de API o visible al usuario.
 
 Cada proyecto necesita su `CLAUDE.md` con la estructura y los comandos (`build_cmd`, `test_cmd`, `fmt_cmd`, `lint_cmd`, `sast_cmd`, `sca_cmd`, `secrets_cmd`). Partí de una plantilla de `~/.claude/tools/templates/`. Solo `build_cmd` y `test_cmd` son obligatorios.
+
+## Planes largos: fases, chats nuevos y retomar
+
+El Tech Leader guarda el plan en `.gdc/plan.md` del proyecto: tasks con estado (`pending`, `in-progress`, `done`, `blocked`, `escalated`, `skipped`), fases, decisiones, lo que necesita de vos y un traspaso de no más de 10 líneas. Es lo único que puede escribir: `guard.js` le bloquea cualquier otro archivo.
+
+- **Fases**: agrupa hasta 4 tasks por fase. Cierra una fase antes de tiempo si el hook le avisa que su contexto pasó los 80k tokens (`GUARD_CTX_LIMIT`) o que ya lanzó 15 subagentes en esa conversación (`GUARD_PHASE_AGENTS`).
+- **Chat nuevo**: al cerrar una fase te pide `/clear` y `continuar`. Al abrir un chat o hacer `/clear`, un hook le indica que hay un plan en curso, con las tasks abiertas.
+- **Comandos**: `continuar` (sigue desde la primera task abierta; si una quedó a medias, el `dev-coder` revisa el diff antes de editar), `estado` (resumen sin ejecutar nada), `retomar T-00N <info>` (reabre una task bloqueada o escalada). Con `/pipeline`: `/pipeline continuar`.
+- **Plan terminado**: queda `estado: completo` y una copia en `.gdc/archive/<id>.md`. Si preferís no versionar los planes, agregá `.gdc/` a tu `.gitignore`.
+
+### Sin intervención: `gdc-run.js`
+
+Dentro de un chat, Claude no puede hacer `/clear` ni abrir otro chat solo. `gdc-run.js` sí: corre cada fase en una sesión nueva de Claude Code (`claude -p --agent tech-leader`), con contexto limpio.
+
+```bash
+node ~/.claude/tools/gdc-run.js "agregar login con OAuth"   # planifica y ejecuta
+node ~/.claude/tools/gdc-run.js                             # continúa el plan
+node ~/.claude/tools/gdc-run.js --approve                   # aprueba un plan que pidió tu OK
+node ~/.claude/tools/gdc-run.js --status
+```
+
+- **Modo desatendido**: el Tech Leader no pregunta nada. Si el plan necesita tu OK (más de 3 tasks, ambigüedad o cambio de API), lo deja en `esperando-ok` y el ejecutor frena. Lo que necesita de vos queda en "Para el humano".
+- **Frenos**: plan completo, bloqueado o esperando tu OK; una sesión que no avanzó el plan; error de `claude`; o `--max-phases` (default 5).
+- **Gasto**: `--max-budget-usd` por sesión (default 5). Lo controla Claude Code con su estimación.
+- **Permisos**: por defecto `--permission-mode acceptEdits`. En modo no interactivo nadie puede aprobar comandos, así que los que corren los agentes (build, tests, herramientas de `~/.claude/tools/`) tienen que estar en `permissions.allow` de `settings.json`, o el agente reporta `BLOCKED` y el ejecutor frena por falta de avance. Nunca usa `bypassPermissions` por su cuenta.
+- Lo que va después de `--` se pasa a `claude` tal cual.
 
 ## Notas
 

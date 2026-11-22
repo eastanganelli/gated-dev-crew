@@ -29,6 +29,10 @@
  *
  * Variables: GITHUB_TOKEN o GH_TOKEN (evita el límite de 60 consultas/hora; solo se envía a api.github.com).
  *            HTTPS_PROXY / NO_PROXY se respetan (proxy HTTP con CONNECT, con o sin usuario).
+ *            GDC_TOOLS_MIN_AGE_DAYS / GDC_TOOLS_CHECK_EVERY_DAYS: defaults de las opciones.
+ *            Además de la terminal, se leen del bloque "env" de ~/.claude/settings.json y de
+ *            .claude/settings.json / .claude/settings.local.json del proyecto (ver docs/CONFIGURACION.md).
+ *            La variable de la terminal gana; entre archivos gana local > proyecto > usuario.
  *
  * Seguridad:
  *  - Solo HTTPS y solo hosts de GitHub. Repos oficiales fijos en la tabla TOOLS.
@@ -49,6 +53,34 @@ const tls = require('tls');
 const crypto = require('crypto');
 const zlib = require('zlib');
 const { spawnSync } = require('child_process');
+
+// Variables del bloque "env" de settings.json (usuario → proyecto → local; la terminal gana).
+// Solo las que usa este script. Así se configura igual que dentro de Claude Code.
+const ENV_KEYS = /^(GDC_TOOLS_[A-Z_]+|GITHUB_TOKEN|GH_TOKEN|HTTPS_PROXY|https_proxy|NO_PROXY|no_proxy)$/;
+function applySettingsEnv() {
+  const userDir = path.resolve(process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude'));
+  const files = [path.join(userDir, 'settings.json')];
+  let d = process.cwd();
+  for (let i = 0; i < 40; i++) {
+    const c = path.join(d, '.claude');
+    if (path.resolve(c) !== userDir && (fs.existsSync(path.join(c, 'settings.json')) || fs.existsSync(path.join(c, 'settings.local.json')))) {
+      files.push(path.join(c, 'settings.json'), path.join(c, 'settings.local.json'));
+      break;
+    }
+    const up = path.dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  const merged = {};
+  for (const f of files) {
+    try {
+      const env = JSON.parse(fs.readFileSync(f, 'utf8').replace(/^\uFEFF/, '')).env || {};
+      for (const [k, v] of Object.entries(env)) if (ENV_KEYS.test(k)) merged[k] = String(v);
+    } catch (e) { /* no existe o inválido: se ignora */ }
+  }
+  for (const [k, v] of Object.entries(merged)) if (process.env[k] === undefined) process.env[k] = v;
+}
+applySettingsEnv();
 
 const args = process.argv.slice(2);
 const has = (f) => args.includes(f);

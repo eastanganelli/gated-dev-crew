@@ -156,7 +156,7 @@ function hookCommand(mode) {
   return 'node "' + fwd(path.join(CLAUDE_DIR, 'hooks', 'guard.js')) + '" ' + mode;
 }
 // Hooks de guard.js de instalaciones anteriores (cualquier ruta) → se reemplazan, no se duplican.
-const isOurHook = (cmd) => /guard\.js"?\s+(loop|reset|spawn-pre|spawn-start|spawn-done)\s*$/.test(String(cmd || ''));
+const isOurHook = (cmd) => /guard\.js"?\s+(loop|reset|spawn-pre|spawn-start|spawn-done|write-guard|plan-hint|ctx)\s*$/.test(String(cmd || ''));
 
 // ---------------------------------------------------------------- install
 function install() {

@@ -29,17 +29,43 @@
   },
   "hooks": {
     "PreToolUse": [
-      { "matcher": "Bash|Grep|Glob|Read", "command": "loop" },
-      { "matcher": "Agent|Task", "command": "spawn-pre" }
+      {
+        "matcher": "Bash|Grep|Glob|Read",
+        "command": "loop"
+      },
+      {
+        "matcher": "Agent|Task",
+        "command": "spawn-pre"
+      },
+      {
+        "matcher": "Edit|Write|NotebookEdit",
+        "command": "write-guard"
+      }
     ],
     "PostToolUse": [
-      { "matcher": "Edit|Write", "command": "reset" }
+      {
+        "matcher": "Edit|Write",
+        "command": "reset"
+      },
+      {
+        "matcher": "Agent|Task",
+        "command": "ctx"
+      }
     ],
     "SubagentStart": [
-      { "command": "spawn-start" }
+      {
+        "command": "spawn-start"
+      }
     ],
     "SubagentStop": [
-      { "command": "spawn-done" }
+      {
+        "command": "spawn-done"
+      }
+    ],
+    "SessionStart": [
+      {
+        "command": "plan-hint"
+      }
     ]
   }
 }

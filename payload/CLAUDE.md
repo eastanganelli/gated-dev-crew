@@ -29,4 +29,5 @@ Tests
 
 Sesión
 - Una tarea, una conversación. `/clear` entre tareas.
+- Planes largos: el Tech Leader los parte en fases y lleva el estado en `.gdc/plan.md`. Al cerrar una fase: `/clear` y `continuar`. Sin intervención: `node {{CLAUDE_HOME}}/tools/gdc-run.js`.
 - Mismo error 2 veces: parar y reportar.

@@ -16,11 +16,20 @@
  * Un Agent rechazado o que no arranca nunca dispara SubagentStart: su reserva vence
  * sola en PENDING_TTL y no deja el cupo tomado 15 minutos.
  *
+ *   guard.js write-guard  PreToolUse Edit|Write|NotebookEdit: el tech-leader (claude --agent) solo
+ *                         puede escribir dentro de .gdc/ (su plan). Nunca código, tests ni docs.
+ *   guard.js plan-hint    SessionStart: si el proyecto tiene .gdc/plan.md sin completar, se lo
+ *                         indica a Claude (sirve tras /clear o en un chat nuevo para "continuar").
+ *   guard.js ctx          PostToolUse Agent: en el hilo principal, mide el contexto acumulado y,
+ *                         pasado el límite, le pide al Tech Leader cerrar la fase.
+ *
  * Variables de entorno (opcionales):
  *   GUARD_MAX_REPEAT (3)    bloquea al llegar a la N-ésima llamada idéntica
  *   GUARD_MAX_PARALLEL (2)  subagentes simultáneos permitidos
  *   GUARD_TTL (900)         segundos tras los que un cupo activo se considera abandonado
  *   GUARD_PENDING_TTL (60)  segundos que dura una reserva sin SubagentStart
+ *   GUARD_CTX_LIMIT (80000) tokens de contexto del hilo principal a partir de los que avisa
+ *   GUARD_PHASE_AGENTS (15) subagentes en una conversación a partir de los que avisa
  *
  * Falla en abierto: ante cualquier error interno no bloquea nada (exit 0).
  * Bloqueo: exit 2 y mensaje por stderr (Claude lo recibe como motivo).
@@ -39,6 +48,8 @@ const MAX_REPEAT = num(process.env.GUARD_MAX_REPEAT, 3);
 const MAX_PARALLEL = num(process.env.GUARD_MAX_PARALLEL, 2);
 const TTL_MS = num(process.env.GUARD_TTL, 900) * 1000;
 const PENDING_MS = num(process.env.GUARD_PENDING_TTL, 60) * 1000;
+const CTX_LIMIT = num(process.env.GUARD_CTX_LIMIT, 80000);
+const PHASE_AGENTS = num(process.env.GUARD_PHASE_AGENTS, 15);
 
 function sleep(ms) {
   try {
@@ -123,6 +134,30 @@ const INSTALL_RE = new RegExp(
   'i'
 );
 
+// Contexto actual del hilo principal = input del último request (sin caché + caché leída + escrita).
+// Lee solo el final del transcript. Formato no documentado: ante cualquier duda devuelve 0.
+function contextTokens(transcript) {
+  try {
+    if (!transcript) return 0;
+    const f = transcript.startsWith('~') ? path.join(os.homedir(), transcript.slice(1)) : transcript;
+    const size = fs.statSync(f).size;
+    const len = Math.min(size, 512 * 1024);
+    const fd = fs.openSync(f, 'r');
+    const buf = Buffer.alloc(len);
+    fs.readSync(fd, buf, 0, len, size - len);
+    fs.closeSync(fd);
+    const lines = buf.toString('utf8').split('\n');
+    for (let i = lines.length - 1; i >= 0; i--) {
+      if (!lines[i].includes('"usage"')) continue;
+      try {
+        const u = (JSON.parse(lines[i]).message || {}).usage;
+        if (u) return (u.input_tokens || 0) + (u.cache_read_input_tokens || 0) + (u.cache_creation_input_tokens || 0);
+      } catch (e) { /* línea cortada */ }
+    }
+  } catch (e) { /* nada */ }
+  return 0;
+}
+
 // Registro mínimo para medir tokens por agente (usage-report.js). Nunca bloquea.
 function logUsage(p) {
   try {
@@ -144,12 +179,105 @@ function logUsage(p) {
   } catch (e) { /* falla en abierto */ }
 }
 
+// ------------------------------------------------------------------ plan (.gdc/plan.md)
+function findPlan(start) {
+  let d = path.resolve(start || process.env.CLAUDE_PROJECT_DIR || process.cwd());
+  for (let i = 0; i < 40; i++) {
+    const f = path.join(d, '.gdc', 'plan.md');
+    if (fs.existsSync(f)) return f;
+    const up = path.dirname(d);
+    if (up === d) break;
+    d = up;
+  }
+  return null;
+}
+
+function readPlan(file) {
+  const txt = fs.readFileSync(file, 'utf8');
+  const field = (k) => {
+    const m = new RegExp('^' + k + ':\\s*([^#\\n]*)', 'm').exec(txt);
+    return m ? m[1].trim() : '';
+  };
+  const title = (/^#\s*Plan\s+(.+)$/m.exec(txt) || [])[1] || '';
+  const counts = {};
+  const open = [];
+  for (const line of txt.split(/\r?\n/)) {
+    const c = line.split('|').map((x) => x.trim());
+    if (c.length > 4 && /^T-\d+/.test(c[1])) {
+      counts[c[3]] = (counts[c[3]] || 0) + 1;
+      if (c[3] !== 'done' && c[3] !== 'skipped') open.push(c[1] + ':' + c[3]);
+    }
+  }
+  return { title: title.trim(), estado: field('estado'), fase: field('fase'), counts, open };
+}
+
+// Fuera del hilo principal (subagentes) no aplica.
+const isMainThread = (p) => !p.agent_id;
+
 function block(msg) {
   process.stderr.write(msg + '\n');
   process.exit(2);
 }
 
 const modes = {
+  'write-guard'(p) {
+    if (String(p.agent_type || '') !== 'tech-leader' || !isMainThread(p)) return;
+    const ti = p.tool_input || {};
+    const target = String(ti.file_path || ti.notebook_path || ti.path || '');
+    if (!target) return;
+    const cwd = path.resolve(p.cwd || process.cwd());
+    const abs = path.resolve(cwd, target);
+    const plan = findPlan(cwd);
+    const roots = [path.join(cwd, '.gdc')].concat(plan ? [path.dirname(plan)] : []);
+    const norm = (x) => (process.platform === 'win32' ? x.toLowerCase() : x);
+    const inside = roots.some((r) => norm(abs).startsWith(norm(r) + path.sep));
+    if (!inside || !/\.md$/i.test(abs)) {
+      block(
+        'BLOQUEADO: el tech-leader solo escribe .gdc/plan.md y .gdc/archive/. ' +
+        'Código, tests y docs se delegan (dev-coder, qa, debugger, documenter).'
+      );
+    }
+  },
+
+  'plan-hint'(p) {
+    const f = findPlan(p.cwd);
+    if (!f) return;
+    const pl = readPlan(f);
+    if (!pl.estado || /completo/i.test(pl.estado)) return;
+    const c = pl.counts;
+    const total = Object.values(c).reduce((a, b) => a + b, 0);
+    process.stdout.write(
+      'PLAN GDC en curso (.gdc/plan.md): ' + (pl.title || 'sin título') + ' — estado ' + pl.estado +
+      (pl.fase ? ', fase ' + pl.fase : '') + ', ' + (c.done || 0) + '/' + total + ' tasks hechas' +
+      (pl.open.length ? '; abiertas: ' + pl.open.slice(0, 8).join(', ') + (pl.open.length > 8 ? '…' : '') : '') +
+      '. Si el usuario dice "continuar", "estado" o "retomar T-00N", seguir el protocolo del Tech Leader con ese archivo.\n'
+    );
+  },
+
+  ctx(p) {
+    if (!isMainThread(p)) return;
+    const plan = findPlan(p.cwd);
+    if (!plan) return;
+    const file = statePath(p.session_id, 'ctx.json');
+    const n = withLock(file, () => {
+      const st = load(file, { agents: 0 });
+      st.agents = (st.agents || 0) + 1;
+      save(file, st);
+      return st.agents;
+    });
+    const tokens = contextTokens(p.transcript_path);
+    if (tokens < CTX_LIMIT && n < PHASE_AGENTS) return;
+    const why = tokens >= CTX_LIMIT
+      ? '~' + Math.round(tokens / 1000) + 'k tokens de contexto (límite ' + Math.round(CTX_LIMIT / 1000) + 'k)'
+      : n + ' subagentes en esta conversación (límite ' + PHASE_AGENTS + ')';
+    process.stdout.write(JSON.stringify({
+      hookSpecificOutput: {
+        hookEventName: 'PostToolUse',
+        additionalContext: 'CONTEXTO: ' + why + '. Terminá el task en curso, actualizá .gdc/plan.md (estados + Traspaso) y cerrá la fase.',
+      },
+    }));
+  },
+
   loop(p) {
     if (p.tool_name === 'Bash' && CREW.has(String(p.agent_type || ''))) {
       const cmd = String((p.tool_input || {}).command || '');
