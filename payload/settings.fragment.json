@@ -1,4 +1,7 @@
 {
+  "env": {
+    "GDC_AGENT": "1"
+  },
   "permissions": {
     "deny": [
       "Agent(Explore)",
@@ -38,13 +41,13 @@
         "command": "spawn-pre"
       },
       {
-        "matcher": "Edit|Write|NotebookEdit",
+        "matcher": "Edit|Write|MultiEdit|NotebookEdit",
         "command": "write-guard"
       }
     ],
     "PostToolUse": [
       {
-        "matcher": "Edit|Write",
+        "matcher": "Edit|Write|MultiEdit",
         "command": "reset"
       },
       {

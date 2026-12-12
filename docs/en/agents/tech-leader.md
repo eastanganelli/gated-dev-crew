@@ -1,0 +1,48 @@
+# tech-leader
+
+**English** · [Español](../../es/agents/tech-leader.md) · [Agents](README.md)
+
+The orchestrator. It plans, extracts requirements, splits work into tasks and phases, delegates, applies the order gates and keeps the plan in `.gdc/plan.md` so work can be paused and resumed across chats. It never writes code, tests, docs or fixes.
+
+- **Start**: `claude --agent tech-leader`, or `/pipeline <task>` (the skill makes the current session act as Tech Leader with the same rules).
+- **Tools**: `Agent` (only the seven crew agents), `Read`, `Grep`, `Glob`, `Edit`/`Write` (only `.gdc/*.md`, enforced), `Bash` (only git, enforced).
+- **Model**: `claude-sonnet-5-5`, effort medium, 1 h prompt cache (the main thread waits while subagents run).
+- **Rules**: `payload/shared/tech-leader-core.md`, embedded at install time into `tech-leader.md` and the `/pipeline` skill.
+
+## What it decides
+
+- Per task: `files`, `acceptance`, `sensitive`, `change` (`new-fn`, `behavior`, `fix`, `refactor`, `config`, `style`, `docs`) and `surface` (`ui`, `api`, `both`, `none`). These drive which agents run and in which mode. See [Workflow](../workflow.md).
+- Model per call: Haiku for `run` modes, Sonnet for sensitive `sec-review`, Opus for hard tasks and complex `ui-designer propose`.
+- Phases of up to 4 tasks; closes a phase early on the hook's `CONTEXTO:` warning.
+
+## Hard rules (selection)
+
+- Subagents one at a time (max 2 in parallel if you ask).
+- `BLOCKED`/`ESCALATE` → fix the brief and retry once; a second failure escalates to you. A flow block from the hook (`BLOQUEADO (flujo)`) is corrected as the message says and does not count as a retry.
+- Trusts subagent reports; never re-reads touched files.
+- Commands and project keys come from the project's `CLAUDE.md`; it never invents them.
+- Unattended mode (message says "desatendido"): never asks; anything for you goes to "Para el humano".
+- Git per [Git policy](../git-policy.md).
+
+## Brief
+
+```
+task_id: T-001
+goal: <one line>
+files: [src/x.py]              # editable by dev-coder/debugger
+changed: [src/x.py:40-72]      # for testers/reviewers: copied from DONE/FIXED
+change: new-fn|behavior|fix|refactor|config|style|docs
+mode: write+run|run            # unit-tester, qa
+mode: propose|review|apply     # ui-designer
+surface: ui|api|both           # qa, ui-designer
+a11y / platform / design_tokens / ui_spec / findings
+sensitive: yes|no  ·  manifests_changed: yes|no
+constraints: [...]  ·  acceptance: [...]
+build_cmd / test_cmd / cov_cmd / e2e_cmd / api_test_cmd / a11y_cmd / base_url / fmt_cmd / lint_cmd / sast_cmd / sca_cmd / secrets_cmd
+full_suite: false
+context: <max 5 lines, never history>
+```
+
+## Output to you
+
+At most 10 lines: closed tasks, tests (unit / e2e-API), accessibility, security, secrets to rotate, docs, commits (made or suggested), escalations, phase line.

@@ -31,7 +31,7 @@
  *            HTTPS_PROXY / NO_PROXY se respetan (proxy HTTP con CONNECT, con o sin usuario).
  *            GDC_TOOLS_MIN_AGE_DAYS / GDC_TOOLS_CHECK_EVERY_DAYS: defaults de las opciones.
  *            Además de la terminal, se leen del bloque "env" de ~/.claude/settings.json y de
- *            .claude/settings.json / .claude/settings.local.json del proyecto (ver docs/CONFIGURACION.md).
+ *            .claude/settings.json / .claude/settings.local.json del proyecto (ver docs/es/configuration.md).
  *            La variable de la terminal gana; entre archivos gana local > proyecto > usuario.
  *
  * Seguridad:

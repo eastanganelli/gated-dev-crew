@@ -166,7 +166,7 @@ function install() {
   if (PATH_MODE === 'abs') {
     console.log('AVISO: --target apunta a una carpeta que no es ~/.claude ni $CLAUDE_CONFIG_DIR: los hooks y agentes quedan con la ruta absoluta de esta máquina.');
   }
-  const manifest = { version: 1, files: [], denyAdded: [], hooksAdded: [], claudeMd: false };
+  const manifest = { version: 1, files: [], denyAdded: [], hooksAdded: [], envAdded: [], claudeMd: false };
   const prev = loadManifest();
 
   // 1. archivos (agentes, skill, hook)
@@ -242,6 +242,17 @@ function install() {
       }
     }
 
+    // env: GDC_AGENT=1 marca los comandos de Claude Code (lo leen los git hooks del proyecto).
+    // No pisa un valor del usuario; solo se registra lo que agregamos nosotros.
+    manifest.envAdded = (prev.envAdded || []).filter((k) => settings.env && k in settings.env);
+    for (const [k, v] of Object.entries(frag.env || {})) {
+      settings.env = settings.env || {};
+      if (!(k in settings.env)) {
+        settings.env[k] = v;
+        manifest.envAdded.push(k);
+      }
+    }
+
     settings.hooks = settings.hooks || {};
     // Migración: quitar nuestros hooks anteriores cuyo comando ya no es el actual (p. ej. ruta absoluta vieja).
     const prevCmds = (prev.hooksAdded || []).map((h) => h.command);
@@ -287,7 +298,7 @@ function install() {
 
     if (JSON.stringify(settings) !== before) {
       backup(file);
-      log('settings.json: +' + manifest.denyAdded.length + ' deny, hooks de guard.js');
+      log('settings.json: +' + manifest.denyAdded.length + ' deny, hooks de guard.js' + (manifest.envAdded.length ? ', env ' + manifest.envAdded.join(',') : ''));
       writeAtomic(file, JSON.stringify(settings, null, 2) + '\n');
     } else {
       log('settings.json: sin cambios');
@@ -295,6 +306,7 @@ function install() {
   } else {
     manifest.denyAdded = prev.denyAdded || [];
     manifest.hooksAdded = prev.hooksAdded || [];
+    manifest.envAdded = prev.envAdded || [];
   }
 
   writeAtomic(manifestPath, JSON.stringify(manifest, null, 2) + '\n');
@@ -355,7 +367,7 @@ function uninstall() {
   }
 
   const sf = path.join(CLAUDE_DIR, 'settings.json');
-  if (fs.existsSync(sf) && ((m.denyAdded || []).length || (m.hooksAdded || []).length)) {
+  if (fs.existsSync(sf) && ((m.denyAdded || []).length || (m.hooksAdded || []).length || (m.envAdded || []).length)) {
     const s = readJson(sf);
     const before = JSON.stringify(s);
     if (s.permissions && Array.isArray(s.permissions.deny)) {
@@ -370,6 +382,8 @@ function uninstall() {
       if (!s.hooks[event].length) delete s.hooks[event];
     }
     if (s.hooks && !Object.keys(s.hooks).length) delete s.hooks;
+    for (const k of m.envAdded || []) if (s.env) delete s.env[k];
+    if (s.env && !Object.keys(s.env).length) delete s.env;
     if (JSON.stringify(s) !== before) {
       backup(sf);
       log('settings.json: quito deny y hooks agregados');

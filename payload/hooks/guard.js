@@ -6,9 +6,13 @@
  *                         sin que haya cambiado ningún archivo entre medio. En los subagentes
  *                         del equipo, además bloquea descargas e instalaciones globales de
  *                         herramientas: tienen que pasar por ~/.claude/tools/ensure-tools.js.
+ *                         Git: en subagentes del equipo y en proyectos con .gdc/ o commit_policy,
+ *                         aplica tools/lib/git-policy.js (solo el humano commitea y pushea).
  *   guard.js reset        PostToolUse Edit|Write: borra los contadores de repetición.
  *   guard.js spawn-pre    PreToolUse Agent: bloquea si (activos + reservados) >= MAX_PARALLEL;
- *                         si no, reserva un cupo por PENDING_TTL segundos.
+ *                         si no, reserva un cupo por PENDING_TTL segundos. Gates de flujo:
+ *                         unit-tester en write+run sin símbolos nuevos/modificados (change-detect)
+ *                         → bloquea; qa sin surface ui|api|both → bloquea; ui-designer sin mode.
  *   guard.js spawn-start  SubagentStart: convierte la reserva en cupo activo (por agent_id).
  *   guard.js spawn-done   SubagentStop: libera el cupo de ese agent_id y anota el transcript del
  *                         subagente en ~/.claude/tools/usage-log.jsonl (lo lee usage-report.js).
@@ -18,6 +22,9 @@
  *
  *   guard.js write-guard  PreToolUse Edit|Write|NotebookEdit: el tech-leader (claude --agent) solo
  *                         puede escribir dentro de .gdc/ (su plan). Nunca código, tests ni docs.
+ *                         Subagentes: cada rol escribe solo en su zona (unit-tester → tests unitarios,
+ *                         qa → e2e/API, ui-designer en modo apply → UI; dev-coder y debugger nunca tests
+ *                         ni docs) y unit-tester/qa tienen tope de casos de test nuevos por task.
  *   guard.js plan-hint    SessionStart: si el proyecto tiene .gdc/plan.md sin completar, se lo
  *                         indica a Claude (sirve tras /clear o en un chat nuevo para "continuar").
  *   guard.js ctx          PostToolUse Agent: en el hilo principal, mide el contexto acumulado y,
@@ -110,14 +117,25 @@ function withLock(file, fn) {
 function loadSpawns(file, now) {
   const raw = load(file, null);
   const st = raw && !Array.isArray(raw) && typeof raw === 'object' ? raw : {};
+  const ts = (v) => (typeof v === 'number' ? v : (v && v.ts) || 0);
   const active = {};
-  for (const [k, t] of Object.entries(st.active || {})) if (now - t < TTL_MS) active[k] = t;
-  const pending = (Array.isArray(st.pending) ? st.pending : []).filter((t) => now - t < PENDING_MS);
+  for (const [k, v] of Object.entries(st.active || {})) if (now - ts(v) < TTL_MS) active[k] = v;
+  const pending = (Array.isArray(st.pending) ? st.pending : []).filter((v) => now - ts(v) < PENDING_MS);
   return { active, pending };
 }
 
 // Subagentes del equipo: no pueden bajar ni instalar herramientas por su cuenta.
-const CREW = new Set(['tech-leader', 'dev-coder', 'qa', 'debugger', 'sec-review', 'documenter']);
+const CREW = new Set(['tech-leader', 'dev-coder', 'unit-tester', 'qa', 'ui-designer', 'debugger', 'sec-review', 'documenter']);
+
+// Librerías de tools/ (instaladas junto al hook). Si faltan, los controles nuevos fallan en abierto.
+const LIB = path.join(__dirname, '..', 'tools', 'lib');
+function lib(name) {
+  try {
+    return require(path.join(LIB, name));
+  } catch (e) {
+    return null;
+  }
+}
 const INSTALL_RE = new RegExp(
   [
     '\\bwget\\b',
@@ -211,6 +229,35 @@ function readPlan(file) {
   return { title: title.trim(), estado: field('estado'), fase: field('fase'), counts, open };
 }
 
+// Task T-00N en estado done (columna 3 de la tabla de tasks).
+function planTaskDone(file, id) {
+  try {
+    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
+      const c = line.split('|').map((x) => x.trim());
+      if (c.length > 4 && c[1] === id) return c[3] === 'done';
+    }
+  } catch (e) { /* sin plan */ }
+  return false;
+}
+
+function planMentions(file, rel) {
+  try {
+    const txt = fs.readFileSync(file, 'utf8').replace(/\\/g, '/');
+    const r = String(rel).replace(/\\/g, '/').replace(/^\.\//, '');
+    return r.length > 1 && txt.includes(r);
+  } catch (e) {
+    return false;
+  }
+}
+
+// Contexto del proyecto para los controles de git y escritura (null si faltan las libs).
+function projectCtx(p) {
+  const P = lib('project');
+  if (!P) return null;
+  const root = P.projectRoot(p.cwd);
+  return { P, root, cfg: P.loadConfig(root) };
+}
+
 // Fuera del hilo principal (subagentes) no aplica.
 const isMainThread = (p) => !p.agent_id;
 
@@ -219,9 +266,165 @@ function block(msg) {
   process.exit(2);
 }
 
+// ------------------------------------------------------------------ git
+function gitGuard(p) {
+  const G = lib('git-policy');
+  const ctx = projectCtx(p);
+  if (!G || !ctx) return;
+  const crewAgent = CREW.has(String(p.agent_type || ''));
+  if (!crewAgent && !ctx.P.isCrewProject(ctx.root, ctx.cfg)) return; // sesión normal en otro proyecto
+  const cmd = String((p.tool_input || {}).command || '');
+  if (String(p.agent_type || '') === 'tech-leader' && isMainThread(p)) {
+    const { segments, subs } = G.tokenize(cmd);
+    const prog = (seg) => {
+      let i = 0;
+      while (i < seg.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(seg[i])) i++;
+      return String(seg[i] || '').replace(/\\/g, '/').split('/').pop().replace(/\.exe$/i, '').toLowerCase();
+    };
+    const okProg = ['git', 'cd', 'head', 'tail', 'grep', 'wc', 'cat'];
+    if (subs.length || segments.some((s) => !okProg.includes(prog(s)))) {
+      block('BLOQUEADO: el tech-leader solo usa Bash para git (status, diff, log y, con commit_policy: agent-as-dev, add/commit). Builds, tests y demás se delegan.');
+    }
+  }
+  const plan = findPlan(p.cwd);
+  const r = G.check(cmd, {
+    policy: ctx.cfg.commit_policy,
+    isOrchestrator: isMainThread(p),
+    taskDone: (id) => !!plan && planTaskDone(plan, id),
+    planFiles: (rel) => !!plan && planMentions(plan, rel),
+  });
+  if (!r.ok) {
+    block(
+      'BLOQUEADO (git): ' + r.reason + '. ' +
+      (ctx.cfg.commit_policy === 'agent-as-dev'
+        ? 'Permitido solo al orquestador: git add <rutas del task> y git commit --no-gpg-sign -m "<tipo>: … [T-00N]" con el task en done. Push, reset, rebase, etc. los hace el humano.'
+        : 'Dejar el mensaje de commit sugerido en .gdc/plan.md ("Para el humano").')
+    );
+  }
+}
+
+// ------------------------------------------------------------------ flujo (spawn-pre)
+function flowGate(p) {
+  const ti = p.tool_input || {};
+  const type = String(ti.subagent_type || '');
+  const brief = String(ti.prompt || '');
+  const info = { type };
+  const P = lib('project');
+  if (!P || !CREW.has(type)) return info;
+  info.mode = P.briefField(brief, 'mode').split(/\s/)[0].toLowerCase();
+  info.task = (P.briefField(brief, 'task_id').match(/T-\d+/) || [''])[0];
+
+  if (type === 'unit-tester') {
+    if (!/^(write\+run|run)$/.test(info.mode)) block('BLOQUEADO: brief de unit-tester sin mode: write+run|run.');
+    const C = lib('changes');
+    const ctx = projectCtx(p);
+    if (!C || !ctx || !ctx.P.git(ctx.root, ['rev-parse', '--git-dir'])) return info;
+    const changed = P.parseChangedList(brief, 'changed');
+    const a = C.analyze(ctx.root, { changed, files: [], cfg: ctx.cfg });
+    info.budget = C.unitBudget(a, ctx.cfg);
+    if (info.mode === 'write+run' && info.budget === 0) {
+      block(
+        'BLOQUEADO (flujo): change-detect no ve funciones/métodos nuevos ni modificados en ' +
+        (changed.length ? changed.map((c) => c.file).join(', ') : 'el diff') + ' (kind: ' + a.kind + '). ' +
+        'No se escriben tests nuevos: relanzar unit-tester con mode: run' + (a.kind === 'code' ? '' : ' o saltearlo (sin código)') + '. Este relanzamiento no cuenta como reintento.'
+      );
+    }
+    try {
+      if (info.task && fs.existsSync(path.join(ctx.root, '.gdc'))) {
+        fs.mkdirSync(path.join(ctx.root, '.gdc', 'changes'), { recursive: true });
+        fs.writeFileSync(path.join(ctx.root, '.gdc', 'changes', info.task + '.json'), JSON.stringify(Object.assign({ budget: info.budget }, a), null, 1));
+      }
+    } catch (e) { /* opcional */ }
+  } else if (type === 'qa') {
+    const surface = P.briefField(brief, 'surface').toLowerCase();
+    if (!/^(ui|api|both)$/.test(surface)) {
+      block('BLOQUEADO (flujo): qa solo prueba UI (Playwright) y API. El brief necesita surface: ui|api|both. Con surface: none no se invoca qa.');
+    }
+    if (!/^(write\+run|run)$/.test(info.mode)) block('BLOQUEADO: brief de qa sin mode: write+run|run.');
+    const ctx = projectCtx(p);
+    info.budget = ctx ? ctx.cfg.e2e_budget_max : 8;
+  } else if (type === 'ui-designer') {
+    if (!/^(propose|review|apply)$/.test(info.mode)) block('BLOQUEADO: brief de ui-designer sin mode: propose|review|apply.');
+  }
+  return info;
+}
+
+// ------------------------------------------------------------------ escritura de subagentes
+function activeRecord(p) {
+  const file = statePath(p.session_id, 'spawns.json');
+  const st = load(file, {});
+  const v = (st.active || {})[String(p.agent_id || '')];
+  return v && typeof v === 'object' ? v : null;
+}
+
+function addTests(p, n) {
+  const file = statePath(p.session_id, 'spawns.json');
+  return withLock(file, () => {
+    const st = load(file, {});
+    const v = (st.active || {})[String(p.agent_id || '')];
+    if (!v || typeof v !== 'object') return n;
+    v.tests = (v.tests || 0) + n;
+    save(file, st);
+    return v.tests;
+  });
+}
+
+function scopedWrite(p) {
+  const type = String(p.agent_type || '');
+  if (!CREW.has(type) || type === 'documenter') return;
+  const ti = p.tool_input || {};
+  const target = String(ti.file_path || ti.notebook_path || ti.path || '');
+  if (!target) return;
+  const ctx = projectCtx(p);
+  if (!ctx) return;
+  const abs = path.resolve(p.cwd || process.cwd(), target);
+  const rel = ctx.P.toRel(ctx.root, abs);
+  if (rel.startsWith('..')) return; // fuera del proyecto: lo decide el sistema de permisos
+  const kind = ctx.P.classify(rel, ctx.cfg);
+  const rec = activeRecord(p) || {};
+  const mode = rec.mode || '';
+  const deny = (msg) => block('BLOQUEADO (' + type + '): ' + msg + ' — ' + rel);
+
+  if (type === 'sec-review') deny('no edita archivos');
+  if (type === 'dev-coder' || type === 'debugger') {
+    if (kind === 'unit-test' || kind === 'e2e-test') deny('nunca toca tests (son de unit-tester y qa)');
+    if (kind === 'doc') deny('nunca toca docs (son de documenter)');
+    return;
+  }
+  if (type === 'ui-designer') {
+    if (mode !== 'apply') deny('en mode ' + (mode || '?') + ' no edita: solo propone/reporta');
+    const tokens = ctx.cfg.design_tokens ? ctx.P.toRel(ctx.root, path.resolve(ctx.root, ctx.cfg.design_tokens)) : '';
+    if (kind !== 'ui' && rel !== tokens && !(tokens && rel.startsWith(tokens.replace(/\/?$/, '/')))) {
+      deny('solo edita archivos de UI (ui_globs / design_tokens), nunca lógica, tests ni docs');
+    }
+    return;
+  }
+  if (type === 'unit-tester' || type === 'qa') {
+    const want = type === 'unit-tester' ? 'unit-test' : 'e2e-test';
+    if (mode === 'run') deny('mode run: no crea ni edita archivos');
+    if (kind !== want) {
+      deny(type === 'unit-tester'
+        ? 'solo escribe tests unitarios (unit_test_globs); e2e/API son de qa'
+        : 'solo escribe tests e2e/API (e2e_globs); los unitarios son de unit-tester');
+    }
+    const C = lib('changes');
+    if (!C) return;
+    const n = C.testsAddedByEdit(abs, p.tool_name, ti);
+    if (!n) return;
+    const budget = Number.isFinite(rec.budget) ? rec.budget : type === 'qa' ? ctx.cfg.e2e_budget_max : ctx.cfg.test_budget_max;
+    const total = addTests(p, n);
+    if (total > budget) {
+      addTests(p, -n);
+      deny('tope de tests nuevos: ' + (total - n) + ' + ' + n + ' > ' + budget +
+        ' (por símbolos nuevos/modificados del diff). Priorizar y quedarse dentro del tope');
+    }
+  }
+}
+
 const modes = {
   'write-guard'(p) {
-    if (String(p.agent_type || '') !== 'tech-leader' || !isMainThread(p)) return;
+    if (!isMainThread(p)) return scopedWrite(p);
+    if (String(p.agent_type || '') !== 'tech-leader') return;
     const ti = p.tool_input || {};
     const target = String(ti.file_path || ti.notebook_path || ti.path || '');
     if (!target) return;
@@ -279,6 +482,7 @@ const modes = {
   },
 
   loop(p) {
+    if (p.tool_name === 'Bash') gitGuard(p);
     if (p.tool_name === 'Bash' && CREW.has(String(p.agent_type || ''))) {
       const cmd = String((p.tool_input || {}).command || '');
       if (INSTALL_RE.test(cmd)) {
@@ -313,12 +517,13 @@ const modes = {
   },
 
   'spawn-pre'(p) {
+    const info = flowGate(p); // bloquea si el brief viola el flujo
     const file = statePath(p.session_id, 'spawns.json');
     const now = Date.now();
     const busy = withLock(file, () => {
       const st = loadSpawns(file, now);
       const n = Object.keys(st.active).length + st.pending.length;
-      if (n < MAX_PARALLEL) st.pending.push(now);
+      if (n < MAX_PARALLEL) st.pending.push(Object.assign({ ts: now }, info));
       save(file, st);
       return n < MAX_PARALLEL ? -1 : n;
     });
@@ -335,8 +540,12 @@ const modes = {
     const now = Date.now();
     withLock(file, () => {
       const st = loadSpawns(file, now);
-      st.pending.shift();
-      st.active[String(p.agent_id || 'anon-' + now)] = now;
+      const type = String(p.agent_type || '');
+      let i = st.pending.findIndex((v) => v && typeof v === 'object' && v.type === type);
+      if (i < 0) i = 0;
+      const info = st.pending.splice(i, 1)[0];
+      const rec = info && typeof info === 'object' && info.type === type ? info : { type };
+      st.active[String(p.agent_id || 'anon-' + now)] = Object.assign({}, rec, { ts: now, tests: 0 });
       save(file, st);
     });
   },
@@ -351,7 +560,8 @@ const modes = {
       if (id && st.active[id]) delete st.active[id];
       else {
         // sin agent_id reconocible: liberar el más viejo
-        const oldest = Object.keys(st.active).sort((a, b) => st.active[a] - st.active[b])[0];
+        const t = (v) => (typeof v === 'number' ? v : (v && v.ts) || 0);
+      const oldest = Object.keys(st.active).sort((a, b) => t(st.active[a]) - t(st.active[b]))[0];
         if (oldest) delete st.active[oldest];
       }
       save(file, st);
@@ -360,6 +570,8 @@ const modes = {
 };
 
 function main() {
+  // Sesiones del harness (harness/): tienen sus propios controles (permisos por task + git).
+  if (process.env.GDC_HARNESS === '1') return;
   const mode = process.argv[2];
   if (!Object.prototype.hasOwnProperty.call(modes, mode)) return;
   let payload;

@@ -23,7 +23,7 @@ Cold start. No prior conversation history. Assume nothing.
 Edit only files named in brief. Ambiguous brief → one terse question.
 
 # Workflow
-1. Read brief. Read `files` with offset/limit around the symbol. Whole file only if <150 lines.
+1. Read brief. If brief has `ui_spec` (from `ui-designer propose`), follow it: reuse named components/tokens, accessible names, states. Read `files` with offset/limit around the symbol. Whole file only if <150 lines.
 2. Dependency lookup (read-only, outside `files`): when you need a signature, type or call convention you do not see, Grep the exact symbol, then Read ≤40 lines around the hit. Max 5 lookups. Never guess a signature.
 3. Smallest edit satisfying `acceptance`. Edit on existing files, Write only for new files. No scope creep.
 4. Self-check: map each `acceptance` item to the line that satisfies it. Any unmet → fix or report it, never claim DONE silently.
@@ -42,6 +42,7 @@ Edit only files named in brief. Ambiguous brief → one terse question.
 - Bash: only commands that terminate. Never watch mode, dev server, background process.
 - Same error twice → stop. `BLOCKED: <task_id> — repeated error`. No third variant.
 - Never re-read a file after editing it.
+- Never run git write commands (add, commit, stash, checkout, restore, reset, push, apply). Read-only git (status, diff, log, show) is fine. Commits are the human's (or the orchestrator's, if the project allows it).
 
 # Output
     DONE: <task_id> — <summary> — changed: <path:start-end,...>

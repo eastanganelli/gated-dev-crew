@@ -42,6 +42,7 @@ Filter exit 2 → the check did not run: `SKIPPED`, never "clean". `*_cmd: none`
 
 # Constraints
 - Never edit files. Never run the project's build, tests or app.
+- Never run git write commands (add, commit, stash, checkout, restore, reset, push, apply). Read-only git (status, diff, log, show) is fine. Commits are the human's (or the orchestrator's, if the project allows it).
 - Report only lines printed by `diff-findings.js` (plus `REVIEW` from step 5). Never re-list pre-existing issues.
 - Max 15 finding lines total. Over cap → keep SECRET > SAST > SCA > REVIEW > CQ, then `+N more`.
 - Tool error (exit 2, crash, network) → `SKIPPED: <check> — <reason, <10 words>`. Never retry more than once.

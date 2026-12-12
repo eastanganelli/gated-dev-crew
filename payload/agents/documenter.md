@@ -29,6 +29,7 @@ Read only `changed` ranges (±20 lines) and existing doc entry points.
 
 # Constraints
 - Never change executable logic. No statements, signatures, imports.
+- Never run git write commands (add, commit, stash, checkout, restore, reset, push, apply). Read-only git (status, diff, log, show) is fine. Commits are the human's (or the orchestrator's, if the project allows it).
 - Docstrings/comments in code files allowed. Logic lines untouched.
 - If a docstring edit would require logic change → `SKIP` that item, report.
 - No generated docs, no diagrams, no new files unless brief names them.

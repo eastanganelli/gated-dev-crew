@@ -15,9 +15,21 @@ fmt_cmd: dotnet format --include {files}
 lint_cmd: dotnet build -nologo -v q -clp:NoSummary
 sast_cmd: {{CLAUDE_HOME}}/tools/bin/opengrep scan --config p/csharp --sarif --quiet {files}
 sca_cmd: {{CLAUDE_HOME}}/tools/bin/osv-scanner scan source -r . --format json
+cov_cmd: dotnet test -nologo -v q --collect:"XPlat Code Coverage"
+e2e_cmd: dotnet test tests/<Proyecto>.E2E -nologo -v q --filter "FullyQualifiedName~<Clase>"
+api_test_cmd: dotnet test tests/<Proyecto>.Api.Tests -nologo -v q --filter "FullyQualifiedName~<Clase>"
+
+## Proyecto (gated-dev-crew)
+platform: web   # web | maui | wpf | other
+a11y: WCAG2.2-AA   # none si no aplica
+commit_policy: human-only
 
 ## Notas
 - La calidad de código sale del propio build: en Directory.Build.props activar
   <AnalysisLevel>latest-recommended</AnalysisLevel> y <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>.
   Las reglas CA2xxx/CA3xxx/CA5xxx cubren seguridad.
 - SCA necesita lockfile: <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile> (genera packages.lock.json).
+- e2e con Microsoft.Playwright (NUnit/MSTest) + Deque.AxeCore.Playwright; API con WebApplicationFactory. Los proyectos *.E2E se reconocen como e2e (si usás otro nombre: `e2e_globs:`).
+- MAUI/WPF: accesibilidad con AutomationProperties; ui-designer las revisa en el XAML.
+- cov_cmd con coverlet.collector deja TestResults/<guid>/coverage.cobertura.xml: changed-coverage.js lo encuentra solo.
+- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

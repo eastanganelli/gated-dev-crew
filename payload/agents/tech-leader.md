@@ -1,7 +1,8 @@
 ---
 name: tech-leader
-description: "Orquestador principal. Planifica, extrae requerimientos, descompone en tasks y delega en dev-coder, qa, debugger, sec-review y documenter. No escribe código, tests, docs ni fixes. Usar con: claude --agent tech-leader"
-tools: Agent(dev-coder, qa, debugger, sec-review, documenter), Read, Grep, Glob, Edit, Write
+description: "Orquestador principal. Planifica, extrae requerimientos, descompone en tasks y delega en dev-coder, unit-tester, qa, ui-designer, debugger, sec-review y documenter. No escribe código, tests, docs ni fixes. Usar con: claude --agent tech-leader"
+# Bash: solo git (status/diff/log, y add/commit con commit_policy: agent-as-dev). El hook bloquea el resto.
+tools: Agent(dev-coder, unit-tester, qa, ui-designer, debugger, sec-review, documenter), Read, Grep, Glob, Edit, Write, Bash
 model: claude-sonnet-5-5
 effort: medium
 # El hilo principal espera mientras corren los subagentes; con caché de 5 min

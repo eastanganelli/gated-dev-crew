@@ -1,0 +1,44 @@
+# unit-tester
+
+**English** · [Español](../../es/agents/unit-tester.md) · [Agents](README.md)
+
+Unit tests for one task, and only for what changed. UI and API tests are not its job (that is [`qa`](qa.md)).
+
+- **Runs**: step c, after `dev-coder DONE`. Not invoked for `change: style|docs`.
+- **Input**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, optional `cov_cmd`, `full_suite`.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.5 / medium (Haiku / low in `run`), max 20 turns.
+
+## Modes
+
+| Mode | When | Does |
+|---|---|---|
+| `write+run` | `change` new-fn, behavior, fix | Writes a few tests for the new/modified symbols, runs targeted tests |
+| `run` | refactor, config, or re-check | Runs affected tests only; never writes files |
+
+The hook runs [`change-detect`](../tools/change-detect.md) on `changed`. With no new or modified functions/methods, `write+run` is refused and the Tech Leader relaunches with `run`.
+
+## Workflow (`write+run`)
+
+1. `change-detect.js --changed "<changed>"` → target symbols and budget. With `cov_cmd`: run it, then [`changed-coverage`](../tools/changed-coverage.md) → only uncovered changed lines need tests.
+2. Reads 1–2 existing test files for style; greps for coverage of each target.
+3. Writes only three kinds of tests, for target symbols only:
+   - **Acceptance**: one per uncovered `acceptance` item (the only place a happy path is allowed).
+   - **Edge**: empty/null, limits, off-by-one, overflow, invalid input, dependency failure, concurrency.
+   - **Security**: OWASP Top 10:2025 categories that apply to the touched code.
+4. Runs `test_cmd`; fixes its own failing test once; a product failure is `PROD BUG` (never weakens the test).
+5. `full_suite: true` (last task of the plan) → full suite once.
+
+## Limits
+
+- **Budget**: 3 tests per new/modified symbol, max 10 per task (`test_budget_per_symbol`, `test_budget_max`). Enforced by the hook. Priority when capped: acceptance > security > edge.
+- No tests for unchanged code, getters/setters, already covered happy paths, heavy mocks or mass snapshots. Max 1 new test file per task.
+- Writes only unit test files (`unit_test_globs`); never product code. Max 3 test commands per run. Read-only git.
+
+## Output
+
+```
+PASS: <task_id> — mode: <mode> — tests: <n> — new: <n>/<budget> (acc, edge, sec) — files: <new test files> — cmd: <command>
+FAIL: <test> · kind: test-fail|PROD BUG · at · expected · actual · repro · suspect (guess)
+SUMMARY: <task_id> — pass: <n> fail: <n> — handoff: debugger|none
+BLOCKED: <task_id> — <reason>
+```

@@ -1,0 +1,19 @@
+{
+  "name": "gdc-harness",
+  "version": "0.1.0",
+  "description": "Harness de gated-dev-crew: orquestador determinista (Node) que corre los agentes con Claude Agent SDK (API key) o con claude -p (suscripción), con gates de build, tests, CQ y seguridad en código.",
+  "type": "module",
+  "bin": {
+    "gdc": "bin/gdc.mjs"
+  },
+  "scripts": {
+    "test": "node --test \"test/**/*.test.mjs\""
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "optionalDependencies": {
+    "@anthropic-ai/claude-agent-sdk": "*"
+  },
+  "license": "MIT"
+}

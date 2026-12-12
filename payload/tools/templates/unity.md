@@ -16,8 +16,15 @@ lint_cmd: dotnet build <Proyecto>.sln -nologo -v q -clp:NoSummary
 sast_cmd: {{CLAUDE_HOME}}/tools/bin/opengrep scan --config p/csharp --sarif --quiet {files}
 sca_cmd: none
 
+## Proyecto (gated-dev-crew)
+platform: unity
+a11y: none   # Unity 6+: UnityEngine.Accessibility (lector de pantalla) si el proyecto lo pide
+commit_policy: human-only
+
 ## Notas
 - build_cmd/lint_cmd usan los .csproj que genera Unity (Preferences → External Tools → Regenerate project files).
 - Agregar Microsoft.Unity.Analyzers para reglas específicas de Unity.
 - -runTests sale solo al terminar: no agregar -quit. El resultado queda en TestResults/editmode.xml.
 - Paquetes UPM: fijar versiones en Packages/manifest.json; no hay SCA confiable para UPM.
+- Sin e2e/API: los tasks de UI quedan con surface: none salvo que agregues PlayMode tests como e2e_cmd.
+- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

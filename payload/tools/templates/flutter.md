@@ -15,9 +15,19 @@ fmt_cmd: dart format {files}
 lint_cmd: dart analyze --format=machine
 sast_cmd: none
 sca_cmd: {{CLAUDE_HOME}}/tools/bin/osv-scanner scan source -L pubspec.lock --format json
+cov_cmd: flutter test --coverage {files}
+e2e_cmd: flutter test integration_test/{files}
+
+## Proyecto (gated-dev-crew)
+platform: flutter
+a11y: WCAG2.2-AA   # none si no aplica
+commit_policy: human-only
 
 ## Notas
 - analysis_options.yaml con flutter_lints o very_good_analysis.
 - Opengrep no tiene reglas maduras para Dart: la seguridad sale de los tests de qa, de sec-review
   en tasks sensibles y de gitleaks (secretos, siempre activo).
 - build_cmd usa analyze porque compila el análisis completo en segundos; flutter build es lento para cada task.
+- e2e con integration_test/ (o patrol). Accesibilidad en widget tests: `expect(tester, meetsGuideline(textContrastGuideline))`, `androidTapTargetGuideline`, `iOSTapTargetGuideline`, `labeledTapTargetGuideline`.
+- cov_cmd deja coverage/lcov.info: changed-coverage.js lo lee solo.
+- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install
