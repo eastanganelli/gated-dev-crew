@@ -4,15 +4,16 @@
 
 Tests unitarios de un task, y solo de lo que cambió. Los tests de UI y de API no son su trabajo (son de [`qa`](qa.md)).
 
-- **Corre**: paso c, después de `dev-coder DONE`. No se invoca con `change: style|docs`.
+- **Corre**: paso c, después de `dev-coder DONE`. No se invoca con tipos `style` y `docs`.
 - **Entrada**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, opcional `cov_cmd`, `full_suite`.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.5 / medium (Haiku / low en `run`), máx. 20 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Haiku / low en `run`), máx. 20 turnos.
 
 ## Modos
 
 | Modo | Cuándo | Hace |
 |---|---|---|
-| `write+run` | `change` new-fn, behavior, fix | Escribe pocos tests para los símbolos nuevos/modificados y corre los afectados |
+| `write+run` | tipos `feat`, `fix` | Escribe pocos tests para los símbolos nuevos/modificados y corre los afectados |
+| `write+run` autorizado por vos | tipo `test`, sin cambio de código | Corrige, actualiza o agrega los tests pedidos, sin debilitar asserts |
 | `run` | refactor, config o re-chequeo | Solo corre los tests afectados; nunca escribe archivos |
 
 El hook corre [`change-detect`](../tools/change-detect.md) sobre `changed`. Sin funciones/métodos nuevos ni modificados, `write+run` se rechaza y el Tech Leader lo relanza con `run`.

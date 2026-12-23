@@ -1,11 +1,12 @@
 #!/usr/bin/env node
 /*
  * gdc-run.js — ejecuta un plan del Tech Leader fase por fase, cada fase en una sesión nueva
- * de Claude Code (contexto limpio), sin intervención. Usa .gdc/plan.md del proyecto.
+ * de Claude Code (contexto limpio), sin intervención. Usa .gdc/plan.json del proyecto.
  *
  *   node gdc-run.js "<tarea>"      planifica y ejecuta
  *   node gdc-run.js                continúa el plan existente
- *   node gdc-run.js --approve      aprueba un plan en "esperando-ok" y continúa
+ *   node gdc-run.js --approve      aprueba lo que esté esperando (el plan, o commits en review:
+ *                                  los hace con tu nombre y correo) y continúa
  *   node gdc-run.js --status       muestra el estado y sale
  *
  * Opciones:
@@ -19,13 +20,16 @@
  *   --dir <carpeta>         raíz del proyecto (default: carpeta actual o la que tenga .gdc/)
  *   -- <args…>              argumentos extra para claude
  *
- * Frena solo cuando: el plan queda completo, bloqueado o esperando-ok; una sesión no avanzó nada;
+ * Frena solo cuando: el plan queda completo, bloqueado, esperando OK o con un commit en review; una sesión no avanzó nada;
  * claude sale con error; o se alcanza --max-phases. Nunca usa bypassPermissions por su cuenta.
  */
 'use strict';
 const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
+const P = require('./lib/project');
+const L = require('./lib/plan');
+const C = require('./lib/commit');
 
 const argv = process.argv.slice(2);
 const dd = argv.indexOf('--');
@@ -39,44 +43,27 @@ const optVal = (n, d) => {
 const WITH_VALUE = new Set(['--max-phases', '--max-budget-usd', '--permission-mode', '--claude', '--dir']);
 const task = args.filter((a, i) => !a.startsWith('--') && !WITH_VALUE.has(args[i - 1])).join(' ').trim();
 
-function findRoot(start) {
-  let d = path.resolve(start);
-  for (let i = 0; i < 40; i++) {
-    if (fs.existsSync(path.join(d, '.gdc', 'plan.md'))) return d;
-    const up = path.dirname(d);
-    if (up === d) break;
-    d = up;
-  }
-  return path.resolve(start);
-}
-const ROOT = optVal('--dir') ? path.resolve(optVal('--dir')) : findRoot(process.cwd());
-const PLAN = path.join(ROOT, '.gdc', 'plan.md');
+const ROOT = optVal('--dir') ? path.resolve(optVal('--dir')) : P.projectRoot(process.cwd());
 
-function readPlan() {
-  if (!fs.existsSync(PLAN)) return null;
-  const txt = fs.readFileSync(PLAN, 'utf8');
-  const field = (k) => ((new RegExp('^' + k + ':\\s*([^#\\n]*)', 'm').exec(txt) || [])[1] || '').trim();
-  const tasks = [];
-  for (const line of txt.split(/\r?\n/)) {
-    const c = line.split('|').map((x) => x.trim());
-    if (c.length > 4 && /^T-\d+/.test(c[1])) tasks.push({ id: c[1], fase: c[2], estado: c[3] });
+const readPlan = () => L.load(ROOT);
+const readLast = () => {
+  try {
+    return JSON.parse(fs.readFileSync(L.lastFile(ROOT), 'utf8'));
+  } catch (e) {
+    return null;
   }
-  const hi = txt.search(/^## Para el humano\s*$/m);
-  const rest = hi >= 0 ? txt.slice(hi).split(/\r?\n/).slice(1).join('\n') : '';
-  const human = (rest.split(/^## /m)[0] || '').trim();
-  return {
-    txt,
-    title: ((/^#\s*Plan\s+(.+)$/m.exec(txt) || [])[1] || '').trim(),
-    estado: field('estado'),
-    fase: field('fase'),
-    tasks,
-    done: tasks.filter((t) => t.estado === 'done' || t.estado === 'skipped').length,
-    human,
-  };
+};
+const fingerprint = (p) => (p ? JSON.stringify([L.state(p), p.phase, p.closed, p.tasks.map((t) => t.id + ':' + t.status)]) : 'sin-plan');
+const line = (p) => (p ? L.summary(p) : 'sin plan');
+function pending(p) {
+  const l = [];
+  for (const t of p.tasks) {
+    if (t.status === 'review') l.push('REVIEW ' + t.id + ' ' + t.title + ' — ' + L.taskPaths(t).join(', '));
+    if (t.status === 'blocked') l.push('BLOQUEADO ' + t.id + ' ' + t.title + (t.why ? ' — ' + t.why : ''));
+  }
+  l.push(...(p.commits || []).map((c) => 'commit sugerido: ' + c), ...(p.human || []));
+  return l.length ? '\nPara vos:\n- ' + l.join('\n- ') : '';
 }
-
-const fingerprint = (p) => (p ? [p.estado, p.fase, p.tasks.map((t) => t.id + ':' + t.estado).join(',')].join('|') : 'sin-plan');
-const line = (p) => (p ? p.title + ' — ' + p.estado + (p.fase ? ', fase ' + p.fase : '') + ', ' + p.done + '/' + p.tasks.length + ' tasks' : 'sin plan');
 
 function runClaude(prompt) {
   const cmd = optVal('--claude', 'claude');
@@ -102,29 +89,41 @@ function main() {
   }
   let plan = readPlan();
   if (has('--status')) {
-    console.log(line(plan));
-    if (plan && plan.human) console.log('Para el humano:\n' + plan.human);
+    console.log(line(plan) + (plan ? pending(plan) : ''));
     return 0;
   }
   if (has('--approve')) {
-    if (!plan || !/esperando-ok/.test(plan.estado)) {
-      console.error('No hay un plan esperando aprobación en ' + PLAN);
+    if (C.inAgent()) {
+      console.error('--approve lo corre el humano en su terminal, no un agente.');
       return 2;
     }
-    fs.writeFileSync(PLAN, plan.txt.replace(/^estado:\s*esperando-ok/m, 'estado: en-curso'));
-    console.log('Plan aprobado.');
+    const review = plan ? plan.tasks.filter((t) => t.status === 'review') : [];
+    if (!plan || !(plan.wait || review.length)) {
+      console.error('No hay nada esperando aprobación en ' + ROOT);
+      return 2;
+    }
+    if (plan.wait) {
+      plan.wait = false;
+      L.save(ROOT, plan);
+      console.log('Plan aprobado.');
+    }
+    for (const t of review) {
+      const r = spawnSync(process.execPath, [path.join(__dirname, 'commit.js'), t.id], { cwd: ROOT, stdio: 'inherit' });
+      if (r.status !== 0) return 1;
+    }
     plan = readPlan();
   }
-  if (task && plan && !/completo/.test(plan.estado)) {
-    console.error('Ya hay un plan sin terminar: ' + line(plan) + '\nContinualo (sin tarea) o archivá .gdc/plan.md antes de empezar otro.');
+  if (task && plan) {
+    console.error('Ya hay un plan sin terminar: ' + line(plan) + '\nContinualo (sin tarea) o descartá sus tasks (plan.js drop) y cerralo antes de empezar otro.');
     return 2;
   }
   if (!task && !plan) {
-    console.error('No hay plan en ' + PLAN + '. Uso: node gdc-run.js "<tarea>"');
+    console.error('No hay plan en ' + ROOT + '. Uso: node gdc-run.js "<tarea>"');
     return 2;
   }
 
   const max = parseInt(optVal('--max-phases', '5'), 10) || 5;
+  const lastBefore = JSON.stringify(readLast());
   let prompt = task ? task + '\n\n(modo desatendido)' : 'continuar (modo desatendido)';
   for (let i = 1; i <= max; i++) {
     const before = fingerprint(plan);
@@ -136,19 +135,22 @@ function main() {
       return 1;
     }
     if (!plan) {
-      console.log('[gdc-run] frenado: la sesión terminó sin crear .gdc/plan.md.');
+      // Un plan terminado se borra; last.json dice si se cerró en esta corrida.
+      const last = readLast();
+      if (last && JSON.stringify(last) !== lastBefore) {
+        console.log('[gdc-run] listo: ' + last.id + ' "' + last.title + '", ' + last.tasks + ' tasks' + pending({ tasks: [], commits: last.commits, human: last.human }));
+        return 0;
+      }
+      console.log('[gdc-run] frenado: la sesión terminó sin crear .gdc/plan.json.');
       return 1;
     }
-    if (/completo/.test(plan.estado)) {
-      console.log('[gdc-run] listo: ' + line(plan));
+    const st = L.state(plan);
+    if (st === 'waiting' || st === 'review') {
+      console.log('[gdc-run] necesita tu OK: ' + line(plan) + pending(plan) + '\nRevisá con git diff y corré:  node gdc-run.js --approve');
       return 0;
     }
-    if (/esperando-ok/.test(plan.estado)) {
-      console.log('[gdc-run] el plan necesita tu OK: revisá .gdc/plan.md y corré  node gdc-run.js --approve');
-      return 0;
-    }
-    if (/bloqueado/.test(plan.estado)) {
-      console.log('[gdc-run] bloqueado: ' + line(plan) + (plan.human ? '\nPara el humano:\n' + plan.human : ''));
+    if (st === 'blocked') {
+      console.log('[gdc-run] bloqueado: ' + line(plan) + pending(plan));
       return 1;
     }
     if (fingerprint(plan) === before) {

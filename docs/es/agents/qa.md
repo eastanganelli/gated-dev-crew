@@ -6,7 +6,7 @@ Verifica el comportamiento visible: flujos de UI con Playwright y contratos HTTP
 
 - **Corre**: paso d, solo con `surface: ui|api|both` (el hook bloquea `none`), después de `unit-tester PASS`.
 - **Entrada**: `task_id`, `mode`, `surface`, `changed`, `acceptance`, `a11y`, `e2e_cmd` (UI) y/o `api_test_cmd` (API), opcional `base_url`.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.5 / medium (Haiku / low en `run`), máx. 25 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Haiku / low en `run`), máx. 25 turnos.
 
 ## Modos
 

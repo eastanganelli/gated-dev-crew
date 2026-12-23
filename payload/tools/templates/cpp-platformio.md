@@ -19,7 +19,7 @@ sca_cmd: {{CLAUDE_HOME}}/tools/bin/osv-scanner scan source -r . --format json
 ## Proyecto (gated-dev-crew)
 platform: other
 a11y: none
-commit_policy: human-only
+commit_policy: gated   # cambio chico: commitea el agente; grande o crítico: pide tu OK y va con tu nombre. human-only: solo sugiere
 
 ## Notas
 - pio check corre cppcheck (y clang-tidy si se configura check_tool = cppcheck, clangtidy en platformio.ini).
@@ -27,4 +27,4 @@ commit_policy: human-only
 - Fijar versiones exactas en lib_deps (owner/lib @ 1.2.3). osv-scanner detecta código C/C++ copiado en lib/.
 - Necesita un entorno [env:native] para que pio test corra sin placa.
 - Firmware sin UI ni API HTTP: surface: none (qa no se invoca). Si hay dashboard web, va en su propio proyecto JS/TS.
-- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install
+- Git: mensajes en Conventional Commits. Para exigir la política también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

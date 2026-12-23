@@ -7,13 +7,19 @@
  *                         del equipo, además bloquea descargas e instalaciones globales de
  *                         herramientas: tienen que pasar por ~/.claude/tools/ensure-tools.js.
  *                         Git: en subagentes del equipo y en proyectos con .gdc/ o commit_policy,
- *                         aplica tools/lib/git-policy.js (solo el humano commitea y pushea).
+ *                         aplica tools/lib/git-policy.js (commits solo por tools/commit.js; push, el humano).
+ *   guard.js user-prompt  UserPromptSubmit: registra lo que el humano autoriza en el chat. El modelo no
+ *                         puede escribirlo por él. "aprobar T-001" (commit con su identidad) y
+ *                         "autorizo <agente> <modo|modelo|zona> [T-001]" (vale solo en esta sesión).
  *   guard.js reset        PostToolUse Edit|Write: borra los contadores de repetición.
  *   guard.js spawn-pre    PreToolUse Agent: bloquea si (activos + reservados) >= MAX_PARALLEL;
  *                         si no, reserva un cupo por PENDING_TTL segundos. Gates de flujo:
  *                         unit-tester en write+run sin símbolos nuevos/modificados (change-detect)
  *                         → bloquea; qa sin surface ui|api|both → bloquea; ui-designer sin mode.
- *   guard.js spawn-start  SubagentStart: convierte la reserva en cupo activo (por agent_id).
+ *                         Potencia: model/effort tienen que alcanzar el level del brief y no pasar
+ *                         model_max/effort_max. Una autorización del humano levanta cada límite.
+ *   guard.js spawn-start  SubagentStart: convierte la reserva en cupo activo (por agent_id) y le
+ *                         informa al agente modelo, effort, modo y autorizaciones de esta corrida.
  *   guard.js spawn-done   SubagentStop: libera el cupo de ese agent_id y anota el transcript del
  *                         subagente en ~/.claude/tools/usage-log.jsonl (lo lee usage-report.js).
  *
@@ -21,11 +27,11 @@
  * sola en PENDING_TTL y no deja el cupo tomado 15 minutos.
  *
  *   guard.js write-guard  PreToolUse Edit|Write|NotebookEdit: el tech-leader (claude --agent) solo
- *                         puede escribir dentro de .gdc/ (su plan). Nunca código, tests ni docs.
+ *                         puede escribir .gdc/plan.json. Nunca código, tests ni docs.
  *                         Subagentes: cada rol escribe solo en su zona (unit-tester → tests unitarios,
  *                         qa → e2e/API, ui-designer en modo apply → UI; dev-coder y debugger nunca tests
  *                         ni docs) y unit-tester/qa tienen tope de casos de test nuevos por task.
- *   guard.js plan-hint    SessionStart: si el proyecto tiene .gdc/plan.md sin completar, se lo
+ *   guard.js plan-hint    SessionStart: borra las autorizaciones y, si hay .gdc/plan.json, se lo
  *                         indica a Claude (sirve tras /clear o en un chat nuevo para "continuar").
  *   guard.js ctx          PostToolUse Agent: en el hilo principal, mide el contexto acumulado y,
  *                         pasado el límite, le pide al Tech Leader cerrar la fase.
@@ -197,58 +203,52 @@ function logUsage(p) {
   } catch (e) { /* falla en abierto */ }
 }
 
-// ------------------------------------------------------------------ plan (.gdc/plan.md)
-function findPlan(start) {
-  let d = path.resolve(start || process.env.CLAUDE_PROJECT_DIR || process.cwd());
-  for (let i = 0; i < 40; i++) {
-    const f = path.join(d, '.gdc', 'plan.md');
-    if (fs.existsSync(f)) return f;
-    const up = path.dirname(d);
-    if (up === d) break;
-    d = up;
-  }
-  return null;
-}
-
-function readPlan(file) {
-  const txt = fs.readFileSync(file, 'utf8');
-  const field = (k) => {
-    const m = new RegExp('^' + k + ':\\s*([^#\\n]*)', 'm').exec(txt);
-    return m ? m[1].trim() : '';
-  };
-  const title = (/^#\s*Plan\s+(.+)$/m.exec(txt) || [])[1] || '';
-  const counts = {};
-  const open = [];
-  for (const line of txt.split(/\r?\n/)) {
-    const c = line.split('|').map((x) => x.trim());
-    if (c.length > 4 && /^T-\d+/.test(c[1])) {
-      counts[c[3]] = (counts[c[3]] || 0) + 1;
-      if (c[3] !== 'done' && c[3] !== 'skipped') open.push(c[1] + ':' + c[3]);
-    }
-  }
-  return { title: title.trim(), estado: field('estado'), fase: field('fase'), counts, open };
-}
-
-// Task T-00N en estado done (columna 3 de la tabla de tasks).
-function planTaskDone(file, id) {
+// ------------------------------------------------------------------ plan (.gdc/plan.json)
+function openPlan(cwd) {
+  const L = lib('plan');
+  const root = L && L.findRoot(cwd);
+  if (!root) return null;
   try {
-    for (const line of fs.readFileSync(file, 'utf8').split(/\r?\n/)) {
-      const c = line.split('|').map((x) => x.trim());
-      if (c.length > 4 && c[1] === id) return c[3] === 'done';
-    }
-  } catch (e) { /* sin plan */ }
-  return false;
-}
-
-function planMentions(file, rel) {
-  try {
-    const txt = fs.readFileSync(file, 'utf8').replace(/\\/g, '/');
-    const r = String(rel).replace(/\\/g, '/').replace(/^\.\//, '');
-    return r.length > 1 && txt.includes(r);
+    const plan = L.load(root);
+    return plan && { L, root, plan };
   } catch (e) {
-    return false;
+    return null;
   }
 }
+
+// ------------------------------------------------------------------ autorizaciones de la sesión
+const MODELS = ['haiku', 'sonnet', 'opus', 'fable'];
+const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
+const MODES = { 'unit-tester': ['write+run', 'run'], qa: ['write+run', 'run'], 'ui-designer': ['propose', 'review', 'apply'] };
+const ZONES = { tests: ['unit-test', 'e2e-test'], docs: ['doc'], codigo: ['code', 'config', 'ui'], ui: ['ui'] };
+const plain = (x) => String(x).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+
+const loadGrants = (p) => load(statePath(p.session_id, 'grants.json'), []);
+const granted = (p, agent, task, ok) => loadGrants(p).some((g) => g.agent === agent && (!g.task || g.task === task) && ok(g));
+
+// "autorizo a unit-tester write+run T-003", "autorizo dev-coder fable max", "autorizo debugger tests"
+function parseGrant(line) {
+  const m = /^(?:autorizo|autorizar|authorize)\s+(?:al?\s+)?([a-z-]+)\s*(.*)$/.exec(plain(line).trim());
+  if (!m) return null;
+  const g = { agent: m[1], zones: [] };
+  if (!CREW.has(g.agent)) return { error: 'agente desconocido: ' + m[1] };
+  for (const w of m[2].split(/[\s,;:/]+/).filter(Boolean)) {
+    const own = MODES[g.agent] || [];
+    if (own.includes(w)) g.mode = w;
+    else if (/^(write|escribir|modificar|editar)$/.test(w) && own.length) g.mode = g.agent === 'ui-designer' ? 'apply' : 'write+run';
+    else if (MODELS.includes(w)) g.model = w;
+    else if (EFFORTS.includes(w)) g.effort = w;
+    else if (/^t-\d+$/.test(w)) g.task = w.toUpperCase();
+    else if (ZONES[w]) g.zones.push(w);
+    else if (w === 'code') g.zones.push('codigo');
+  }
+  if (!g.mode && !g.model && !g.effort && !g.zones.length) {
+    return { error: 'no entendí qué autorizar. Formato: autorizo <agente> <' + modeList(g.agent) + 'modelo effort | tests | docs | codigo | ui> [T-00N]' };
+  }
+  return g;
+}
+const modeList = (a) => (MODES[a] ? MODES[a].join(' | ') + ' | ' : '');
+const showGrant = (g) => [g.agent, g.mode, g.model, g.effort].concat(g.zones || [], g.task ? ['solo ' + g.task] : []).filter(Boolean).join(' ');
 
 // Contexto del proyecto para los controles de git y escritura (null si faltan las libs).
 function projectCtx(p) {
@@ -267,6 +267,24 @@ function block(msg) {
 }
 
 // ------------------------------------------------------------------ git
+const TOOLS_DIR = path.join(__dirname, '..', 'tools');
+const TOOLS_REF = TOOLS_DIR.replace(/\\/g, '/');
+// Quitar la marca de agente, fabricar un pase o una aprobación. Buscar esos nombres (grep) sí se puede.
+const PROTECTED_RE = /GDC_(AGENT|COMMIT|HARNESS)\s*=|(\bunset|\s-u|--unset|Remove-Item)\b[^;&|\n]*GDC_|\benv\s+(-i|-|--ignore-environment)\s[^;&|\n]*commit\.js|gdc-(approvals|commit)\.json|claude-guard[\\/]/;
+
+// node <carpeta de tools instalada>/plan.js|commit.js …
+function ownTool(seg) {
+  if (!/^node(\.exe)?$/i.test(String(seg[0]).split(/[\\/]/).pop())) return false;
+  const f = String(seg[1] || '')
+    .replace(/^~(?=[\\/])/, os.homedir())
+    .replace(/^\$(?:\{HOME\}|HOME)(?=[\\/])/, os.homedir())
+    .replace(/^\$(?:\{CLAUDE_CONFIG_DIR\}|CLAUDE_CONFIG_DIR)(?=[\\/])/, process.env.CLAUDE_CONFIG_DIR || '');
+  const real = (x) => {
+    try { x = fs.realpathSync(x); } catch (e) { x = path.resolve(x); }
+    return process.platform === 'win32' ? x.toLowerCase() : x;
+  };
+  return ['plan.js', 'commit.js'].some((n) => real(f) === real(path.join(TOOLS_DIR, n)));
+}
 function gitGuard(p) {
   const G = lib('git-policy');
   const ctx = projectCtx(p);
@@ -274,6 +292,8 @@ function gitGuard(p) {
   const crewAgent = CREW.has(String(p.agent_type || ''));
   if (!crewAgent && !ctx.P.isCrewProject(ctx.root, ctx.cfg)) return; // sesión normal en otro proyecto
   const cmd = String((p.tool_input || {}).command || '');
+  if (PROTECTED_RE.test(cmd)) block('BLOQUEADO: las marcas y autorizaciones del equipo (GDC_AGENT, .git/gdc-*.json, claude-guard) solo las maneja el humano.');
+  if (!isMainThread(p) && /\btools[\\/]+(commit|plan)\.js\b/.test(cmd)) block('BLOQUEADO: plan.js y commit.js son del orquestador; reportar y terminar.');
   if (String(p.agent_type || '') === 'tech-leader' && isMainThread(p)) {
     const { segments, subs } = G.tokenize(cmd);
     const prog = (seg) => {
@@ -282,28 +302,44 @@ function gitGuard(p) {
       return String(seg[i] || '').replace(/\\/g, '/').split('/').pop().replace(/\.exe$/i, '').toLowerCase();
     };
     const okProg = ['git', 'cd', 'head', 'tail', 'grep', 'wc', 'cat'];
-    if (subs.length || segments.some((s) => !okProg.includes(prog(s)))) {
-      block('BLOQUEADO: el tech-leader solo usa Bash para git (status, diff, log y, con commit_policy: agent-as-dev, add/commit). Builds, tests y demás se delegan.');
+    if (subs.length || segments.some((x) => !okProg.includes(prog(x)) && !ownTool(x))) {
+      block('BLOQUEADO: el tech-leader solo usa Bash para git de lectura, tools/plan.js y tools/commit.js (sin $() ni backticks). Builds, tests y demás se delegan.');
     }
   }
-  const plan = findPlan(p.cwd);
-  const r = G.check(cmd, {
-    policy: ctx.cfg.commit_policy,
-    isOrchestrator: isMainThread(p),
-    taskDone: (id) => !!plan && planTaskDone(plan, id),
-    planFiles: (rel) => !!plan && planMentions(plan, rel),
-  });
+  const r = G.check(cmd, {});
   if (!r.ok) {
-    block(
-      'BLOQUEADO (git): ' + r.reason + '. ' +
-      (ctx.cfg.commit_policy === 'agent-as-dev'
-        ? 'Permitido solo al orquestador: git add <rutas del task> y git commit --no-gpg-sign -m "<tipo>: … [T-00N]" con el task en done. Push, reset, rebase, etc. los hace el humano.'
-        : 'Dejar el mensaje de commit sugerido en .gdc/plan.md ("Para el humano").')
-    );
+    block('BLOQUEADO (git): ' + r.reason + '. Commits: solo el orquestador, con node "' + TOOLS_REF + '/commit.js" T-00N (task en done). Push, reset, rebase, etc.: el humano.');
   }
 }
 
 // ------------------------------------------------------------------ flujo (spawn-pre)
+// Potencia mínima según level del brief. Sin level (o low/std) alcanza con el modelo del agente.
+const LEVEL_MIN = { hard: ['opus', 'high'], max: ['fable', 'max'] };
+const WORKERS = new Set(['dev-coder', 'debugger', 'unit-tester', 'qa', 'ui-designer', 'sec-review']);
+
+function powerGate(p, info, level) {
+  const ti = p.tool_input || {};
+  info.model = String(ti.model || '').toLowerCase();
+  info.effort = String(ti.effort || '').toLowerCase();
+  const ctx = projectCtx(p);
+  if (!ctx) return;
+  const over = (v, max, list) => list.indexOf(v) > Math.max(0, list.indexOf(String(max).toLowerCase()));
+  const overModel = over(info.model, ctx.cfg.model_max, MODELS);
+  const overEffort = over(info.effort, ctx.cfg.effort_max, EFFORTS);
+  if ((overModel || overEffort) && !granted(p, info.type, info.task, (g) =>
+    (!overModel || (g.model && MODELS.indexOf(g.model) >= MODELS.indexOf(info.model))) &&
+    (!overEffort || (g.effort && EFFORTS.indexOf(g.effort) >= EFFORTS.indexOf(info.effort))))) {
+    block('BLOQUEADO (potencia): ' + [info.model, info.effort].filter(Boolean).join('/') + ' supera el techo ' + ctx.cfg.model_max + '/' + ctx.cfg.effort_max +
+      '. Explicar por qué hace falta y pedir al humano que escriba: autorizo ' + info.type + ' ' + [info.model, info.effort].filter(Boolean).join(' ') + (info.task ? ' ' + info.task : ''));
+  }
+  const min = LEVEL_MIN[level];
+  // Solo para quien razona: los modos run no necesitan más modelo aunque el task sea difícil.
+  if (!min || !WORKERS.has(info.type) || info.mode === 'run') return;
+  if (MODELS.indexOf(info.model) < MODELS.indexOf(min[0]) || EFFORTS.indexOf(info.effort) < EFFORTS.indexOf(min[1])) {
+    block('BLOQUEADO (potencia): level: ' + level + ' necesita model: ' + min[0] + ' y effort: ' + min[1] + ' en la llamada a Agent (o corregir level). No cuenta como reintento.');
+  }
+}
+
 function flowGate(p) {
   const ti = p.tool_input || {};
   const type = String(ti.subagent_type || '');
@@ -313,6 +349,8 @@ function flowGate(p) {
   if (!P || !CREW.has(type)) return info;
   info.mode = P.briefField(brief, 'mode').split(/\s/)[0].toLowerCase();
   info.task = (P.briefField(brief, 'task_id').match(/T-\d+/) || [''])[0];
+  powerGate(p, info, P.briefField(brief, 'level').split(/\s/)[0].toLowerCase());
+  const mayMode = granted(p, type, info.task, (g) => g.mode === info.mode);
 
   if (type === 'unit-tester') {
     if (!/^(write\+run|run)$/.test(info.mode)) block('BLOQUEADO: brief de unit-tester sin mode: write+run|run.');
@@ -322,11 +360,16 @@ function flowGate(p) {
     const changed = P.parseChangedList(brief, 'changed');
     const a = C.analyze(ctx.root, { changed, files: [], cfg: ctx.cfg });
     info.budget = C.unitBudget(a, ctx.cfg);
+    if (info.mode === 'write+run' && info.budget === 0 && mayMode) {
+      info.budget = ctx.cfg.test_budget_max;
+      info.granted = true;
+    }
     if (info.mode === 'write+run' && info.budget === 0) {
       block(
         'BLOQUEADO (flujo): change-detect no ve funciones/métodos nuevos ni modificados en ' +
         (changed.length ? changed.map((c) => c.file).join(', ') : 'el diff') + ' (kind: ' + a.kind + '). ' +
-        'No se escriben tests nuevos: relanzar unit-tester con mode: run' + (a.kind === 'code' ? '' : ' o saltearlo (sin código)') + '. Este relanzamiento no cuenta como reintento.'
+        'No se escriben tests nuevos: relanzar unit-tester con mode: run' + (a.kind === 'code' ? '' : ' o saltearlo (sin código)') + '. Este relanzamiento no cuenta como reintento. ' +
+        'Si hay que tocar tests igual, pedir al humano que escriba: autorizo unit-tester write+run' + (info.task ? ' ' + info.task : '')
       );
     }
     try {
@@ -371,7 +414,7 @@ function addTests(p, n) {
 
 function scopedWrite(p) {
   const type = String(p.agent_type || '');
-  if (!CREW.has(type) || type === 'documenter') return;
+  if (!CREW.has(type)) return;
   const ti = p.tool_input || {};
   const target = String(ti.file_path || ti.notebook_path || ti.path || '');
   if (!target) return;
@@ -384,7 +427,11 @@ function scopedWrite(p) {
   const rec = activeRecord(p) || {};
   const mode = rec.mode || '';
   const deny = (msg) => block('BLOQUEADO (' + type + '): ' + msg + ' — ' + rel);
+  if (rel === '.gdc' || rel.startsWith('.gdc/')) deny('.gdc/ es del orquestador y del humano');
+  // Zona extra autorizada por el humano en esta sesión (p. ej. "autorizo debugger tests").
+  if (granted(p, type, rec.task || '', (g) => (g.zones || []).some((z) => ZONES[z].includes(kind)))) return;
 
+  if (type === 'documenter') return;
   if (type === 'sec-review') deny('no edita archivos');
   if (type === 'dev-coder' || type === 'debugger') {
     if (kind === 'unit-test' || kind === 'e2e-test') deny('nunca toca tests (son de unit-tester y qa)');
@@ -423,44 +470,82 @@ function scopedWrite(p) {
 
 const modes = {
   'write-guard'(p) {
-    if (!isMainThread(p)) return scopedWrite(p);
-    if (String(p.agent_type || '') !== 'tech-leader') return;
     const ti = p.tool_input || {};
     const target = String(ti.file_path || ti.notebook_path || ti.path || '');
-    if (!target) return;
+    if (/gdc-(approvals|commit)\.json$|[\\/]claude-guard[\\/]/.test(target)) block('BLOQUEADO: las autorizaciones solo las da el humano desde el chat.');
+    if (!isMainThread(p)) return scopedWrite(p);
+    if (String(p.agent_type || '') !== 'tech-leader' || !target) return;
     const cwd = path.resolve(p.cwd || process.cwd());
     const abs = path.resolve(cwd, target);
-    const plan = findPlan(cwd);
-    const roots = [path.join(cwd, '.gdc')].concat(plan ? [path.dirname(plan)] : []);
+    const ctx = projectCtx(p);
     const norm = (x) => (process.platform === 'win32' ? x.toLowerCase() : x);
-    const inside = roots.some((r) => norm(abs).startsWith(norm(r) + path.sep));
-    if (!inside || !/\.md$/i.test(abs)) {
+    const ok = [cwd, ctx && ctx.root].filter(Boolean).some((r) => norm(abs) === norm(path.join(r, '.gdc', 'plan.json')));
+    if (!ok) {
       block(
-        'BLOQUEADO: el tech-leader solo escribe .gdc/plan.md y .gdc/archive/. ' +
-        'Código, tests y docs se delegan (dev-coder, qa, debugger, documenter).'
+        'BLOQUEADO: el tech-leader solo escribe .gdc/plan.json. ' +
+        'Código, tests y docs se delegan (dev-coder, unit-tester, qa, debugger, documenter).'
       );
     }
   },
 
+  'user-prompt'(p) {
+    // Con --agent o skill llega el texto tal cual se tipeó. Lo pegado y los reportes van entre etiquetas.
+    const lines = String(p.prompt || '').trim().replace(/^\/\S*pipeline\s+/, '').split(/\r?\n/).map((l) => l.trim());
+    const out = [];
+    const op = openPlan(p.cwd);
+    const ctx = projectCtx(p);
+    const managed = !!op || !!(ctx && ctx.P.isCrewProject(ctx.root, ctx.cfg)); // si no, solo autorizaciones explícitas
+    const review = op ? op.plan.tasks.filter((t) => t.status === 'review') : [];
+    // Solo cuentan las primeras líneas del mensaje, mientras sean órdenes.
+    for (const line of lines.slice(0, 10)) {
+      const s = plain(line).replace(/[.!]+$/, '');
+      const ap = /^(?:aprobar|apruebo|aprobado|approve)(?:\s+(?:el\s+)?commit)?(?:\s+(?:de\s+)?(todo|all|t-\d+(?:[\s,y]+t-\d+)*))?$/.exec(s);
+      const short = lines.length === 1 && review.length === 1 && /^(si|ok|dale|acepto|yes)$/.test(s);
+      if (ap && !managed) break;
+      if (ap || short) {
+        const ids = ap && ap[1] ? (ap[1].match(/t-\d+/g) || []).map((x) => x.toUpperCase()) : [];
+        const hit = review.filter((t) => !ids.length || ids.includes(t.id));
+        const C = lib('commit');
+        if (!hit.length || !C) {
+          out.push('sin commits en review que coincidan');
+          continue;
+        }
+        for (const t of hit) C.approve(op.root, op.plan, t);
+        out.push('commit aprobado por el humano: ' + hit.map((t) => t.id).join(', ') + ' → correr commit.js para cada uno');
+        continue;
+      }
+      if (/^(revocar|revoco|revoke)$/.test(s)) {
+        save(statePath(p.session_id, 'grants.json'), []);
+        out.push('autorizaciones de la sesión revocadas');
+        continue;
+      }
+      const g = parseGrant(line);
+      if (!g || (g.error && !managed)) break;
+      if (g.error) {
+        out.push(g.error);
+        continue;
+      }
+      const file = statePath(p.session_id, 'grants.json');
+      withLock(file, () => save(file, load(file, []).concat(g)));
+      out.push('autorizado por el humano, solo en esta sesión: ' + showGrant(g));
+    }
+    if (out.length) process.stdout.write('GDC: ' + out.join('\nGDC: ') + '\n');
+  },
+
   'plan-hint'(p) {
-    const f = findPlan(p.cwd);
-    if (!f) return;
-    const pl = readPlan(f);
-    if (!pl.estado || /completo/i.test(pl.estado)) return;
-    const c = pl.counts;
-    const total = Object.values(c).reduce((a, b) => a + b, 0);
-    process.stdout.write(
-      'PLAN GDC en curso (.gdc/plan.md): ' + (pl.title || 'sin título') + ' — estado ' + pl.estado +
-      (pl.fase ? ', fase ' + pl.fase : '') + ', ' + (c.done || 0) + '/' + total + ' tasks hechas' +
-      (pl.open.length ? '; abiertas: ' + pl.open.slice(0, 8).join(', ') + (pl.open.length > 8 ? '…' : '') : '') +
-      '. Si el usuario dice "continuar", "estado" o "retomar T-00N", seguir el protocolo del Tech Leader con ese archivo.\n'
-    );
+    // Las autorizaciones duran una ejecución: sesión nueva, /clear o --resume empiezan sin ninguna.
+    if (p.source !== 'compact') {
+      try { fs.unlinkSync(statePath(p.session_id, 'grants.json')); } catch (e) { /* no había */ }
+    }
+    const op = openPlan(p.cwd);
+    if (!op) return;
+    process.stdout.write('PLAN GDC en curso: ' + op.L.summary(op.plan) +
+      '. Si el usuario dice "continuar", "estado", "aprobar T-00N" o "retomar T-00N", seguir el protocolo del Tech Leader (plan.js next).\n');
   },
 
   ctx(p) {
     if (!isMainThread(p)) return;
-    const plan = findPlan(p.cwd);
-    if (!plan) return;
+    if (!openPlan(p.cwd)) return;
     const file = statePath(p.session_id, 'ctx.json');
     const n = withLock(file, () => {
       const st = load(file, { agents: 0 });
@@ -476,7 +561,7 @@ const modes = {
     process.stdout.write(JSON.stringify({
       hookSpecificOutput: {
         hookEventName: 'PostToolUse',
-        additionalContext: 'CONTEXTO: ' + why + '. Terminá el task en curso, actualizá .gdc/plan.md (estados + Traspaso) y cerrá la fase.',
+        additionalContext: 'CONTEXTO: ' + why + '. Terminá el task en curso, dejá lo que haga falta con plan.js note y cerrá la fase.',
       },
     }));
   },
@@ -493,6 +578,8 @@ const modes = {
         );
       }
     }
+    // plan.js y commit.js cambian estado: repetir "next" es normal y reinicia el conteo.
+    if (p.tool_name === 'Bash' && /\btools[\\/]+(commit|plan)\.js\b/.test(String((p.tool_input || {}).command || ''))) return modes.reset(p);
     const agent = String(p.agent_id || 'main');
     const raw = String(p.tool_name || '') + JSON.stringify(p.tool_input || {});
     const key = agent + ':' + crypto.createHash('sha1').update(raw).digest('hex');
@@ -538,7 +625,7 @@ const modes = {
   'spawn-start'(p) {
     const file = statePath(p.session_id, 'spawns.json');
     const now = Date.now();
-    withLock(file, () => {
+    const rec = withLock(file, () => {
       const st = loadSpawns(file, now);
       const type = String(p.agent_type || '');
       let i = st.pending.findIndex((v) => v && typeof v === 'object' && v.type === type);
@@ -547,7 +634,17 @@ const modes = {
       const rec = info && typeof info === 'object' && info.type === type ? info : { type };
       st.active[String(p.agent_id || 'anon-' + now)] = Object.assign({}, rec, { ts: now, tests: 0 });
       save(file, st);
+      return rec;
     });
+    if (!CREW.has(rec.type)) return;
+    const mine = loadGrants(p).filter((g) => g.agent === rec.type && (!g.task || g.task === rec.task)).map(showGrant);
+    const info = [];
+    if (rec.model || rec.effort) info.push('potencia de esta corrida: ' + [rec.model, rec.effort].filter(Boolean).join('/'));
+    if (rec.granted) info.push('mode ' + rec.mode + ' autorizado por el humano sin cambios de código: se pueden modificar tests existentes; tope ' + rec.budget + ' tests nuevos');
+    if (mine.length) info.push('autorizado por el humano: ' + mine.join('; '));
+    if (info.length) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: 'RUNTIME: ' + info.join(' — ') } }));
+    }
   },
 
   'spawn-done'(p) {

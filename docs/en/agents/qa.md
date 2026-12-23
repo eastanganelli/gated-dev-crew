@@ -6,7 +6,7 @@ Verifies user-visible behavior: UI flows with Playwright and HTTP/API contracts.
 
 - **Runs**: step d, only with `surface: ui|api|both` (the hook blocks `none`), after `unit-tester PASS`.
 - **Input**: `task_id`, `mode`, `surface`, `changed`, `acceptance`, `a11y`, `e2e_cmd` (UI) and/or `api_test_cmd` (API), optional `base_url`.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.5 / medium (Haiku / low in `run`), max 25 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Haiku / low in `run`), max 25 turns.
 
 ## Modes
 

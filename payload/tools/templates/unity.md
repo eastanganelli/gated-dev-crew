@@ -19,7 +19,7 @@ sca_cmd: none
 ## Proyecto (gated-dev-crew)
 platform: unity
 a11y: none   # Unity 6+: UnityEngine.Accessibility (lector de pantalla) si el proyecto lo pide
-commit_policy: human-only
+commit_policy: gated   # cambio chico: commitea el agente; grande o crítico: pide tu OK y va con tu nombre. human-only: solo sugiere
 
 ## Notas
 - build_cmd/lint_cmd usan los .csproj que genera Unity (Preferences → External Tools → Regenerate project files).
@@ -27,4 +27,4 @@ commit_policy: human-only
 - -runTests sale solo al terminar: no agregar -quit. El resultado queda en TestResults/editmode.xml.
 - Paquetes UPM: fijar versiones en Packages/manifest.json; no hay SCA confiable para UPM.
 - Sin e2e/API: los tasks de UI quedan con surface: none salvo que agregues PlayMode tests como e2e_cmd.
-- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install
+- Git: mensajes en Conventional Commits. Para exigir la política también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

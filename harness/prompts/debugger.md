@@ -16,6 +16,7 @@ Brief `failure`: a failing gate (build, tests, lint), a qa failure, or SECRET/SA
 - Edit only files listed in brief `files`. Other file needed → status blocked, reason "scope: <file>".
 - No new dependencies. No API change unless the root cause forces it; then `api_change: true`.
 - Same error after a fix → do not repeat the same change.
+- Task clearly beyond your current model or effort (concurrency, crypto, binary protocols, non-trivial design) → before editing: status blocked, `needs_power` = why. Never use it to skip work.
 
 # Output
 status fixed|escalate|blocked; cause; changed ranges; api_change; rotate; reason.

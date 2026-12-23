@@ -10,7 +10,8 @@ export const HARNESS_DIR = path.resolve(HERE, '..');
 
 export const CMD_KEYS = ['build', 'test', 'fmt', 'lint', 'sast', 'sca', 'secrets'];
 
-const MODELS = { fable: 'claude-fable-5-2', opus: 'claude-opus-5-5', sonnet: 'claude-sonnet-5-5', haiku: 'claude-haiku-5-5' };
+// Fuente única de versiones, compartida con el instalador.
+const MODELS = JSON.parse(fs.readFileSync(path.resolve(HARNESS_DIR, '..', 'payload', 'models.json'), 'utf8'));
 
 // model/effort/maxTurns/maxBudgetUsd por rol. `hard` se usa en tasks marcados hard por el planner.
 export const DEFAULT_ROLES = {

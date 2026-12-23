@@ -22,11 +22,11 @@ api_test_cmd: python -m pytest -q tests/api {files}
 ## Proyecto (gated-dev-crew)
 platform: web   # o other si no hay UI
 a11y: none
-commit_policy: human-only
+commit_policy: gated   # cambio chico: commitea el agente; grande o crítico: pide tu OK y va con tu nombre. human-only: solo sugiere
 
 ## Notas
 - En pyproject.toml, [tool.ruff.lint] select = ["E", "F", "B", "S"] — "S" son las reglas de seguridad (equivalen a bandit).
 - SCA necesita versiones resueltas: uv.lock, poetry.lock o requirements.txt con versiones fijas.
 - e2e con pytest-playwright (+ axe-playwright-python para accesibilidad); API con httpx/requests o Schemathesis (`st run openapi.yaml --checks all`) en api_test_cmd.
 - cov_cmd necesita pytest-cov; deja coverage.json, que changed-coverage.js lee solo.
-- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install
+- Git: mensajes en Conventional Commits. Para exigir la política también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

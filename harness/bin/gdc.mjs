@@ -43,13 +43,15 @@ function statusLine(st) {
   return st.id + ' "' + st.title + '" — ' + st.status + ', ' + n + '/' + st.tasks.length + ' tasks, US$ ' + (st.usage ? st.usage.costUsd.toFixed(2) : '0.00');
 }
 
-function report(st, root) {
+function report(st) {
   console.log('\n' + statusLine(st));
   for (const t of st.tasks) console.log('  ' + t.id + ' ' + t.status.padEnd(11) + ' ' + t.goal);
   if (st.questions && st.questions.length && st.status === 'awaiting-approval') console.log('Preguntas:\n' + st.questions.map((q) => '  - ' + q).join('\n'));
   if (st.human && st.human.length) console.log('Para el humano:\n' + st.human.map((h) => '  - ' + h).join('\n'));
-  if (st.status === 'awaiting-approval') console.log('Revisá ' + path.join('.gdc', 'plan.md') + ' y corré: gdc approve ["respuestas"]');
-  console.log('Detalle: ' + path.join(root, '.gdc', 'plan.md'));
+  if (st.status === 'awaiting-approval') console.log('Para seguir: gdc approve ["respuestas"]');
+  for (const t of st.tasks) for (const n of (t.notes || []).slice(-2)) console.log('  nota ' + t.id + ': ' + n);
+  if (st.decisions && st.decisions.length) console.log('Decisiones:\n' + st.decisions.map((d) => '  - ' + d).join('\n'));
+  if (st.final) console.log('Cierre: seguridad ' + (st.final.scan || '-') + ' · suite ' + (st.final.fullSuite || '-') + ' · docs ' + (st.final.docs || '-'));
 }
 
 async function main() {
@@ -65,15 +67,14 @@ async function main() {
 
   if (cmd === 'status') {
     if (!st) return console.log('sin plan'), 0;
-    report(st, root);
+    report(st);
     return 0;
   }
   if (cmd === 'archive') {
     if (!st) return console.log('sin plan'), 0;
     S.archive(root, st);
     fs.rmSync(S.paths(root).state);
-    fs.rmSync(S.paths(root).plan, { force: true });
-    console.log('archivado: .gdc/archive/' + st.id + '.md');
+    console.log('archivado: ' + st.id + ' (.gdc/history.jsonl)');
     return 0;
   }
 
@@ -95,9 +96,9 @@ async function main() {
     st.final = null;
   } else if (cmd === 'continue') {
     if (!st) return console.error('gdc: no hay plan. Uso: gdc "<tarea>"'), 2;
-    if (st.status === 'awaiting-approval') return report(st, root), 0;
+    if (st.status === 'awaiting-approval') return report(st), 0;
     if (st.status === 'complete') return console.log('plan completo. gdc archive para empezar otro.'), 0;
-    if (st.status === 'blocked') return report(st, root), console.log('Usá gdc retry T-00N "info".'), 1;
+    if (st.status === 'blocked') return report(st), console.log('Usá gdc retry T-00N "info".'), 1;
   } else {
     request = pos.join(' ').trim();
     if (st && st.status !== 'complete') return console.error('gdc: ya hay un plan sin terminar (' + statusLine(st) + '). gdc continue, o gdc archive.'), 2;
@@ -119,12 +120,12 @@ async function main() {
   } catch (e) {
     if (e instanceof BudgetExceeded) {
       console.log('[gdc] ' + e.message + '. Para seguir: gdc continue --budget-usd <N>');
-      report(st, root);
+      report(st);
       return 1;
     }
     throw e;
   }
-  report(st, root);
+  report(st);
   return st.status === 'complete' || st.status === 'awaiting-approval' ? 0 : 1;
 }
 

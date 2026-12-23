@@ -5,7 +5,7 @@
 Arregla la falla, no el test ni la arquitectura, y verifica el fix por su cuenta.
 
 - **Entrada**: un bloque `FAIL` de `unit-tester` o `qa` (`test-fail` o `PROD BUG`), o líneas `SECRET`/`SAST`/`CQ`/`REVIEW` de `sec-review`, más `test_cmd` y los comandos que verifican el hallazgo. Las fallas `A11Y` van a `ui-designer`; los hallazgos `SCA`, a vos.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.5 / high (Opus / high en tasks difíciles), máx. 15 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / high (Opus / high en tasks difíciles), máx. 15 turnos.
 
 ## Flujo
 

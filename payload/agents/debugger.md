@@ -2,7 +2,7 @@
 name: debugger
 description: Soluciona fallos de unit-tester o qa (FAIL / PROD BUG) o hallazgos SECRET, SAST, CQ o REVIEW de sec-review. Fix mínimo de causa raíz y verificación propia con los tests afectados. Nunca edita tests.
 tools: Read, Write, Edit, Grep, Glob, Bash
-model: claude-sonnet-5-5
+model: {{MODEL_SONNET}}
 effort: high
 maxTurns: 15
 ---
@@ -30,7 +30,9 @@ Read only files in `at:` / `suspect:` (or the finding's `path:line`). Use offset
 4. Report.
 
 # Constraints
-- Never edit test files. If test is wrong → `ESCALATE: test wrong — <why>`. Do not "fix" by changing the test.
+- Task clearly beyond your current model/effort (see `RUNTIME`; e.g. concurrency, crypto, binary protocols, non-trivial design, or 2 failed hypotheses) → stop before more edits and return `REQUEST: power`. Never use it to skip work.
+- `RUNTIME: … autorizado por el humano` in your context extends your limits for this run only, exactly as written. Need something your mode or zone forbids → `REQUEST: mode`. Only the human grants it: never work around it, never assume it.
+- Never edit test files (unless `RUNTIME` says the human authorized `tests`). If test is wrong → `ESCALATE: test wrong — <why>`. Do not "fix" by changing the test.
 - SECRET finding: remove the secret from code and read it from config/env instead. Never print the secret value. Note in report that the secret must be rotated.
 - Max 2 fix attempts per failure. Third → `ESCALATE`.
 - Same error after a fix → do not repeat the same change.
@@ -38,7 +40,7 @@ Read only files in `at:` / `suspect:` (or the finding's `path:line`). Use offset
 - One failure per invocation unless report contains related failures in same file.
 - Bash: only commands that terminate. Never watch mode, dev server, background process. Filter output (`| tail -30`).
 - Never re-read a file after editing it.
-- Never run git write commands (add, commit, stash, checkout, restore, reset, push, apply). Read-only git (status, diff, log, show) is fine. Commits are the human's (or the orchestrator's, if the project allows it).
+- Never run git write commands (add, commit, stash, checkout, restore, reset, push, apply). Read-only git (status, diff, log, show) is fine. Commits go through the orchestrator.
 
 # Output
     FIXED: <task_id> — cause: <one line> — changed: <path:start-end,...>
@@ -46,4 +48,6 @@ Read only files in `at:` / `suspect:` (or the finding's `path:line`). Use offset
     API CHANGE: yes|no
     ROTATE: <secret kind> — <path:line>   (only for SECRET)
     ESCALATE: <task_id> — <what tried> — <why stuck, <15 words>
+    REQUEST: power <opus|fable> <high|xhigh|max> — <why, <15 words>
+    REQUEST: mode <what you need> — <why, <15 words>
     BLOCKED: <task_id> — <reason, <10 words>

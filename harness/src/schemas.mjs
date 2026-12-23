@@ -7,6 +7,8 @@ const range = {
   required: ['path'],
   additionalProperties: false,
 };
+// Pedido de más potencia: el harness relanza una sola vez con el nivel `hard` del rol.
+const needs_power = { type: 'string', description: 'only with status blocked: why this task needs a stronger model or more effort' };
 const obj = (properties, required) => ({ type: 'object', properties, required, additionalProperties: false });
 
 export const SCHEMAS = {
@@ -45,6 +47,7 @@ export const SCHEMAS = {
       api_change: { type: 'boolean' },
       api_note: str,
       reason: str,
+      needs_power,
     },
     ['status', 'changed', 'api_change'],
   ),
@@ -73,6 +76,7 @@ export const SCHEMAS = {
       rotate: { type: 'array', items: obj({ kind: str, at: str }, ['kind', 'at']) },
       test_wrong: { type: 'boolean', description: 'true if the failing test itself is wrong' },
       reason: str,
+      needs_power,
     },
     ['status', 'changed'],
   ),

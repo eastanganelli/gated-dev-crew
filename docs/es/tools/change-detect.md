@@ -2,7 +2,7 @@
 
 [English](../../en/tools/change-detect.md) · **Español** · [Tools](README.md)
 
-Qué cambió de verdad en el working tree respecto de `HEAD`. Como los commits los hace el desarrollador, todo lo que todavía no se commiteó es "el cambio". Decide si hacen falta tests nuevos.
+Qué cambió de verdad en el working tree respecto de `HEAD`. Cada task se commitea al cerrarse, así que todo lo que todavía no se commiteó es "el cambio". Decide si hacen falta tests nuevos.
 
 ```bash
 node ~/.claude/tools/change-detect.js [--base HEAD] [--files a.ts,b.ts] [--changed "src/a.ts:10-40,src/b.ts"] [--task T-001] [--json]

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
- * change-detect.js — qué cambió en el working tree respecto de HEAD (los commits los hace el humano,
- * así que todo lo no commiteado es "el cambio"). Decide si hacen falta tests nuevos.
+ * change-detect.js — qué cambió en el working tree respecto de HEAD (cada task se commitea al
+ * cerrarse, así que todo lo no commiteado es "el cambio"). Decide si hacen falta tests nuevos.
  *
  *   node change-detect.js [--base HEAD] [--files a.ts,b.ts] [--changed "src/a.ts:10-40,src/b.ts"]
  *                         [--task T-001] [--json]

@@ -5,7 +5,7 @@
 Responsable de la calidad de la UI: consistencia con el design system, usabilidad y accesibilidad para personas con discapacidad visual, motora, auditiva, cognitiva, vestibular y fotosensible, según WCAG 2.2.
 
 - **Entrada**: `task_id`, `mode`, `goal`, `platform` (`web`, `flutter`, `maui`, `wpf`, `unity`, `other`), `a11y` (`none`, `WCAG2.2-A`, `WCAG2.2-AA`, `WCAG2.2-AAA`), opcionales `design_tokens`, `a11y_cmd`; `changed` para review/apply; `findings` para apply.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.5 / medium (Opus / high en `propose` complejos), máx. 20 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Opus / high en `propose` complejos), máx. 20 turnos.
 
 ## Modos
 

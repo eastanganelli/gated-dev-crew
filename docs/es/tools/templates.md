@@ -13,7 +13,7 @@
 | Unity | `unity.md` | Unity Test Framework (EditMode) | — (PlayMode si lo agregás) | — | `UnityEngine.Accessibility` (Unity 6+) |
 | C/C++ PlatformIO (ESP32) | `cpp-platformio.md` | Unity (entorno native) | — | — | — |
 
-Cada plantilla define `platform`, `a11y` y `commit_policy: human-only`, y termina con notas sobre las dependencias de desarrollo que necesita cada comando. Las claves y comandos se explican en [Configuración](../configuration.md#3-comandos-y-claves-del-proyecto).
+Cada plantilla define `platform`, `a11y` y `commit_policy: gated`, y termina con notas sobre las dependencias de desarrollo que necesita cada comando. Las claves y comandos se explican en [Configuración](../configuration.md#3-comandos-y-claves-del-proyecto).
 
 `settings.env.example.json` lista todas las variables de entorno con su default.
 

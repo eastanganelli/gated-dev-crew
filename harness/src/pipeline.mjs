@@ -41,7 +41,19 @@ export class Pipeline {
   }
 
   // Corre un agente y controla qué tocó. Devuelve { r, out, touched, bad }.
+  // Si pide más potencia (blocked + needs_power) se relanza una vez con el nivel `hard` del rol.
   async call(role, ctx, briefObj, label) {
+    const a = await this.callOnce(role, ctx, briefObj, label);
+    const why = a.out.status === 'blocked' && a.out.needs_power;
+    const hard = this.cfg.roles[role].hard || {};
+    if (!why || ctx.hard || !hard.model || a.bad.length) return a;
+    this.log('    ↑ ' + role + ' pide más potencia: ' + String(why).slice(0, 120));
+    const b = await this.callOnce(role, { ...ctx, hard: true }, briefObj, label);
+    b.touched = uniq([...a.touched, ...b.touched]);
+    return b;
+  }
+
+  async callOnce(role, ctx, briefObj, label) {
     const spent = (this.st.usage ? this.st.usage.costUsd : 0) - this.startCost;
     if (spent >= this.cfg.budgetUsd) throw new BudgetExceeded('presupuesto de la corrida agotado (US$ ' + spent.toFixed(2) + ' de ' + this.cfg.budgetUsd + ')');
     const spec = roleSpec(role, { cfg: this.cfg, ...ctx });
@@ -160,7 +172,7 @@ export class Pipeline {
 
   async debug(t, failure) {
     const files = uniq(failure.files || t.files).filter((f) => !matchAny(f, this.cfg.testGlobs) && !matchAny(f, this.cfg.docGlobs));
-    const d = await this.call('debugger', { files, hard: t.hard }, {
+    const d = await this.call('debugger', { files, hard: t.hard || t.cycles > 1 }, {
       task_id: t.id, failure_kind: failure.kind, failure: failure.text, files, verify_cmd: failure.verify, test_cmd: this.cfg.commands.test,
     }, t.id + ' ' + failure.kind);
     if (d.bad.length) return 'debugger editó fuera de alcance: ' + d.bad.join(', ');
@@ -280,7 +292,7 @@ export class Pipeline {
     const open = this.st.tasks.filter((t) => t.status === 'blocked' || t.status === 'escalated');
     this.st.status = open.length ? 'blocked' : 'complete';
     this.save();
-    if (this.st.status === 'complete') S.archive(this.cfg.root, this.st);
+    if (this.st.status === 'complete') S.archive(this.cfg.root, this.st); // state.json queda hasta el próximo plan, para `gdc status`
   }
 
   async run() {
