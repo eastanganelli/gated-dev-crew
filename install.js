@@ -3,7 +3,9 @@
 /*
  * Instalador de Gated Dev Crew. Sin dependencias, solo Node >= 16.
  *
- *   node install.js              instala
+ *   node install.js              instala o actualiza (Windows, Linux y macOS)
+ *   node install.js --update     trae la última versión del repo (git pull --ff-only) y reinstala
+ *   node install.js --check      verifica la instalación, incluido que los hooks corran
  *   node install.js --dry-run    muestra qué haría, sin escribir nada
  *   node install.js --uninstall  revierte lo instalado
  *   node install.js --help
@@ -13,10 +15,13 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const ROOT = __dirname;
 const PAYLOAD = path.join(ROOT, 'payload');
-const SPECIAL = new Set(['CLAUDE.md', 'settings.fragment.json']);
+const SPECIAL = new Set(['CLAUDE.md', 'settings.fragment.json', 'models.json']);
+const IS_WIN = process.platform === 'win32';
+const CLAUDE_MIN = '2.1.354'; // primera versión con Opus 5.6 y Sonnet 5.6
 const SHARED_DIR = 'shared'; // fragmentos que se incrustan en otros archivos, no se copian
 const CORE_TOKEN = '{{TECH_LEADER_CORE}}';
 const MD_START = '<!-- gated-dev-crew:start -->';
@@ -35,6 +40,8 @@ const optVal = (n) => {
 if (has('--help') || has('-h')) {
   console.log(`Uso: node install.js [opciones]
 
+  --update         git pull --ff-only en este repo, reinstala y actualiza las herramientas
+  --check          Verifica archivos, hooks, node, git y versión de Claude Code
   --dry-run        Muestra los cambios sin escribir nada
   --uninstall      Quita lo instalado (agentes, skill, hook, reglas, settings).
                    Los binarios de tools/ se quitan aparte: ensure-tools.js --remove
@@ -45,6 +52,16 @@ if (has('--help') || has('-h')) {
   --tools          Al terminar, instala opengrep, osv-scanner y gitleaks
                    (tools/ensure-tools.js; también se puede correr después a mano)`);
   process.exit(0);
+}
+
+if (parseInt(process.versions.node, 10) < 16) {
+  console.error('ERROR: hace falta Node 16 o superior (este es ' + process.version + ').');
+  process.exit(1);
+}
+// Con sudo se instalaría en la carpeta de root, o quedarían archivos de root en la tuya.
+if (!IS_WIN && process.getuid() === 0 && process.env.SUDO_USER) {
+  console.error('ERROR: correr sin sudo. Todo se instala en tu carpeta de usuario.');
+  process.exit(1);
 }
 
 const DRY = has('--dry-run');
@@ -65,10 +82,17 @@ const fwd = (p) => p.replace(/\\/g, '/');
 //            expanden $HOME) y agentes con "~/.claude/…".
 //  - 'env' : carpeta tomada de CLAUDE_CONFIG_DIR → "$CLAUDE_CONFIG_DIR/…" (hooks con shell bash).
 //  - 'abs' : --target a otra carpeta → ruta absoluta (no hay forma portable), con aviso.
+const real = (p) => {
+  try {
+    return fs.realpathSync(p); // macOS: /tmp → /private/tmp; dotfiles: ~/.claude puede ser un enlace
+  } catch (e) {
+    return path.resolve(p);
+  }
+};
 const samePath = (a, b) => {
-  const x = path.resolve(a);
-  const y = path.resolve(b);
-  return process.platform === 'win32' ? x.toLowerCase() === y.toLowerCase() : x === y;
+  const x = real(a);
+  const y = real(b);
+  return IS_WIN ? x.toLowerCase() === y.toLowerCase() : x === y;
 };
 const HOME_OK = !process.env.HOME || samePath(process.env.HOME, os.homedir());
 const PATH_MODE =
@@ -101,9 +125,13 @@ function backup(file) {
 function writeAtomic(file, data) {
   if (DRY) return;
   fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = file + '.tmp-' + process.pid;
-  fs.writeFileSync(tmp, data, 'utf8');
-  fs.renameSync(tmp, file);
+  // Si es un enlace simbólico (dotfiles) se escribe el destino, sin romper el enlace; se conservan los permisos.
+  const dst = real(file);
+  const mode = fs.existsSync(dst) ? fs.statSync(dst).mode & 0o777 : undefined;
+  const tmp = dst + '.tmp-' + process.pid;
+  fs.writeFileSync(tmp, data, { encoding: 'utf8', mode });
+  if (mode !== undefined && !IS_WIN) fs.chmodSync(tmp, mode);
+  fs.renameSync(tmp, dst);
 }
 
 function readJson(file) {
@@ -125,19 +153,25 @@ const loadManifest = () => {
 // Incrusta payload/shared/tech-leader-core.md donde aparezca {{TECH_LEADER_CORE}}.
 // Así tech-leader.md y la skill /pipeline no se desincronizan.
 // y reemplaza {{CLAUDE_HOME}} por la referencia portable a la carpeta de config.
+const MODELS = readJson(path.join(PAYLOAD, 'models.json'));
 const HOME_TOKEN = '{{CLAUDE_HOME}}';
 function renderText(txt) {
   if (txt.includes(CORE_TOKEN)) {
     const core = fs.readFileSync(path.join(PAYLOAD, SHARED_DIR, 'tech-leader-core.md'), 'utf8').trim();
     txt = txt.split(CORE_TOKEN).join(core);
   }
-  return txt.split(HOME_TOKEN).join(CLAUDE_HOME_REF);
+  // {{MODEL_SONNET}} → payload/models.json: al salir un modelo nuevo se cambia solo ahí.
+  return txt.split(HOME_TOKEN).join(CLAUDE_HOME_REF).replace(/\{\{MODEL_([A-Z]+)\}\}/g, (m, k) => {
+    const id = MODELS[k.toLowerCase()];
+    if (!id) throw new Error('modelo sin definir en payload/models.json: ' + k);
+    return id;
+  });
 }
 function render(rel) {
   const buf = fs.readFileSync(path.join(PAYLOAD, rel));
   if (!/\.md$/i.test(rel)) return buf;
   const txt = buf.toString('utf8');
-  if (!txt.includes(CORE_TOKEN) && !txt.includes(HOME_TOKEN)) return buf;
+  if (!txt.includes('{{')) return buf;
   return Buffer.from(renderText(txt), 'utf8');
 }
 
@@ -148,15 +182,20 @@ function mdBlock() {
 const stripOne = (txt, a, b) => txt.replace(new RegExp('\\n*' + a + '[\\s\\S]*?' + b + '\\n?', 'g'), '\n');
 const stripBlock = (txt) => stripOne(stripOne(txt, MD_START, MD_END), LEGACY.start, LEGACY.end).replace(/^\n+/, '');
 
-const sameCmd = (a, b) => fwd(String(a)).toLowerCase() === fwd(String(b)).toLowerCase();
+const sameCmd = (a, b) => (IS_WIN ? fwd(String(a)).toLowerCase() === fwd(String(b)).toLowerCase() : String(a) === String(b));
 
+// Windows: node directo (sirve en Git Bash y PowerShell). Linux/macOS: run.sh, que encuentra node aunque
+// no esté en el PATH de la app.
 function hookCommand(mode) {
-  if (PATH_MODE === 'home') return 'node "$HOME/.claude/hooks/guard.js" ' + mode;
-  if (PATH_MODE === 'env') return 'node "$CLAUDE_CONFIG_DIR/hooks/guard.js" ' + mode;
-  return 'node "' + fwd(path.join(CLAUDE_DIR, 'hooks', 'guard.js')) + '" ' + mode;
+  const dir = { home: '$HOME/.claude', env: '$CLAUDE_CONFIG_DIR', abs: fwd(CLAUDE_DIR) }[PATH_MODE];
+  return (IS_WIN ? 'node "' + dir + '/hooks/guard.js" ' : 'sh "' + dir + '/hooks/run.sh" ') + mode;
 }
-// Hooks de guard.js de instalaciones anteriores (cualquier ruta) → se reemplazan, no se duplican.
-const isOurHook = (cmd) => /guard\.js"?\s+(loop|reset|spawn-pre|spawn-start|spawn-done|write-guard|plan-hint|ctx)\s*$/.test(String(cmd || ''));
+// Hooks de instalaciones anteriores (cualquier ruta o lanzador) → se reemplazan, no se duplican.
+const isOurHook = (cmd) => /(guard\.js|hooks\/run\.sh)"?\s+(loop|reset|spawn-pre|spawn-start|spawn-done|write-guard|plan-hint|ctx|user-prompt)\s*$/.test(String(cmd || ''));
+
+const setExec = (file, content) => {
+  if (!IS_WIN && content.slice(0, 2).toString() === '#!') fs.chmodSync(file, 0o755);
+};
 
 // ---------------------------------------------------------------- install
 function install() {
@@ -166,7 +205,7 @@ function install() {
   if (PATH_MODE === 'abs') {
     console.log('AVISO: --target apunta a una carpeta que no es ~/.claude ni $CLAUDE_CONFIG_DIR: los hooks y agentes quedan con la ruta absoluta de esta máquina.');
   }
-  const manifest = { version: 1, files: [], denyAdded: [], hooksAdded: [], envAdded: [], claudeMd: false };
+  const manifest = { version: 1, crew: readJson(path.join(ROOT, 'package.json')).version, files: [], denyAdded: [], hooksAdded: [], envAdded: [], claudeMd: false };
   const prev = loadManifest();
 
   // 1. archivos (agentes, skill, hook)
@@ -177,6 +216,7 @@ function install() {
     manifest.files.push(fwd(rel));
     if (fs.existsSync(dst) && fs.readFileSync(dst).equals(content)) {
       log('sin cambios: ' + fwd(rel));
+      if (!DRY) setExec(dst, content);
       continue;
     }
     backup(dst);
@@ -184,7 +224,12 @@ function install() {
     if (!DRY) {
       fs.mkdirSync(path.dirname(dst), { recursive: true });
       fs.writeFileSync(dst, content);
+      setExec(dst, content);
     }
+  }
+  if (!IS_WIN) {
+    manifest.files.push('hooks/node-path');
+    if (!DRY) fs.writeFileSync(path.join(CLAUDE_DIR, 'hooks', 'node-path'), process.execPath + '\n');
   }
 
   // 1b. archivos de una versión anterior que ya no existen en payload (p. ej. agentes renombrados)
@@ -317,7 +362,7 @@ function install() {
 
   if (has('--tools') && !DRY) {
     console.log('\nHerramientas:');
-    const r = require('child_process').spawnSync(
+    const r = spawnSync(
       process.execPath,
       [path.join(CLAUDE_DIR, 'tools', 'ensure-tools.js'), '--dir', path.join(CLAUDE_DIR, 'tools')],
       { stdio: 'inherit' }
@@ -395,8 +440,80 @@ function uninstall() {
   console.log('\nDesinstalado.');
 }
 
+// ------------------------------------------------------------------ update
+function update() {
+  const git = (a, o) => spawnSync('git', a, Object.assign({ cwd: ROOT, encoding: 'utf8' }, o));
+  if (fs.existsSync(path.join(ROOT, '.git'))) {
+    if (git(['status', '--porcelain', '--untracked-files=no']).stdout.trim()) {
+      throw new Error('el repo tiene cambios sin commitear; commitealos o reinstalá sin --update');
+    }
+    log('git pull --ff-only');
+    if (!DRY && git(['pull', '--ff-only'], { stdio: 'inherit' }).status !== 0) throw new Error('git pull falló; no se instaló nada');
+  } else console.log('AVISO: esta carpeta no es un clon de git: se reinstala la versión que hay acá.');
+  // Proceso nuevo: puede haber cambiado este mismo script.
+  const rest = args.filter((a) => a !== '--update');
+  const r = spawnSync(process.execPath, [__filename].concat(rest), { stdio: 'inherit' });
+  if (r.status !== 0) process.exit(r.status || 1);
+  const tools = path.join(CLAUDE_DIR, 'tools');
+  if (!DRY && !has('--tools') && fs.existsSync(path.join(tools, 'state.json'))) {
+    spawnSync(process.execPath, [path.join(tools, 'ensure-tools.js'), '--update', '--dir', tools], { stdio: 'inherit' });
+  }
+}
+
+// ------------------------------------------------------------------ check
+function check() {
+  let bad = 0;
+  const row = (ok, msg) => {
+    if (ok === false) bad++;
+    console.log((ok === false ? 'FALLA  ' : ok ? 'ok     ' : 'aviso  ') + msg);
+  };
+  const m = loadManifest();
+  row(!!m.files, 'instalado en ' + CLAUDE_DIR + (m.crew ? ' (versión ' + m.crew + ')' : ''));
+  const diff = walk(PAYLOAD).filter((rel) => {
+    if (SPECIAL.has(rel) || fwd(rel).startsWith(SHARED_DIR + '/')) return false;
+    const dst = path.join(CLAUDE_DIR, rel);
+    return !fs.existsSync(dst) || !fs.readFileSync(dst).equals(render(rel));
+  });
+  row(!diff.length, diff.length ? 'distintos a este repo: ' + diff.map(fwd).slice(0, 6).join(', ') + (diff.length > 6 ? '…' : '') + ' → node install.js' : 'archivos al día');
+  let s = {};
+  try {
+    s = readJson(path.join(CLAUDE_DIR, 'settings.json'));
+  } catch (e) {
+    row(false, 'settings.json inválido: ' + e.message);
+  }
+  const frag = readJson(path.join(PAYLOAD, 'settings.fragment.json'));
+  const missing = [];
+  for (const [ev, items] of Object.entries(frag.hooks)) {
+    for (const it of items) {
+      if (!((s.hooks || {})[ev] || []).some((g) => (g.hooks || []).some((h) => sameCmd(h.command, hookCommand(it.command))))) missing.push(it.command);
+    }
+  }
+  row(!missing.length, missing.length ? 'hooks sin registrar: ' + missing.join(', ') : 'hooks registrados');
+  // Prueba real: un push de un agente tiene que salir con 2, también con el PATH mínimo de una app de escritorio.
+  if (!missing.length) {
+    const env = Object.assign({}, process.env, IS_WIN ? {} : { PATH: '/usr/bin:/bin:/usr/sbin:/sbin' });
+    const input = JSON.stringify({ session_id: 'gdc-check-' + process.pid, cwd: ROOT, agent_id: 'check', agent_type: 'dev-coder', tool_name: 'Bash', tool_input: { command: 'git push' } });
+    const r = IS_WIN
+      ? spawnSync(process.execPath, [path.join(CLAUDE_DIR, 'hooks', 'guard.js'), 'loop'], { input, encoding: 'utf8' })
+      : spawnSync('sh', ['-c', hookCommand('loop')], { input, encoding: 'utf8', env });
+    row(r.status === 2, r.status === 2 ? 'los hooks corren y bloquean' : 'los hooks no bloquean (exit ' + r.status + '): ' + String(r.stderr).trim().slice(0, 200));
+  }
+  const g = spawnSync('git', ['--version'], { encoding: 'utf8' });
+  row(g.status === 0, g.status === 0 ? g.stdout.trim() : 'falta git');
+  row(true, 'node ' + process.version + ' · ' + process.platform + '-' + process.arch);
+  const c = spawnSync('claude', ['--version'], { encoding: 'utf8', shell: IS_WIN });
+  const v = /(\d+)\.(\d+)\.(\d+)/.exec(c.stdout || '');
+  const num = (x) => x.split('.').reduce((a, n) => a * 1e4 + +n, 0);
+  if (!v) row(null, 'no encontré "claude" en el PATH (normal si solo usás Desktop)');
+  else row(num(v[0]) >= num(CLAUDE_MIN) ? true : null, 'Claude Code ' + v[0] + (num(v[0]) >= num(CLAUDE_MIN) ? '' : ': actualizar a ' + CLAUDE_MIN + ' o superior (modelos 5.6 y effort por llamada)'));
+  process.exitCode = bad ? 1 : 0;
+}
+
 try {
-  has('--uninstall') ? uninstall() : install();
+  if (has('--check')) check();
+  else if (has('--update')) update();
+  else if (has('--uninstall')) uninstall();
+  else install();
 } catch (e) {
   console.error('ERROR: ' + e.message);
   process.exit(1);

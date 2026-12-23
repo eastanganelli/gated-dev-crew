@@ -6,7 +6,7 @@ Implementa exactamente un task: la edición más chica que cumple `acceptance`.
 
 - **Corre**: paso b de cada task.
 - **Entrada**: `task_id`, `goal`, `files`, `acceptance`, `constraints`, opcional `ui_spec` (de `ui-designer propose`), `build_cmd`, `fmt_cmd`, `lint_cmd`.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.5 / medium (Opus / high en tasks difíciles), máx. 15 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Opus / high en tasks difíciles), máx. 15 turnos.
 
 ## Flujo
 

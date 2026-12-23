@@ -11,7 +11,7 @@ Orquestador de Gated Dev Crew escrito en código. Reemplaza al `tech-leader`, qu
 | ¿El agente tocó solo lo que debía? | Hook `write-guard` | Reglas de permisos por task + control con git después de cada agente |
 | Contexto | Crece en el hilo del Tech Leader, hay que cortar en fases | Cada agente arranca limpio; no hay fases ni `/clear` |
 | Salida de los agentes | Texto caveman que otro modelo interpreta | JSON validado contra un esquema |
-| Costo | Lo estimás por sesión | Por rol y por llamada en `.gdc/usage.jsonl` y en `plan.md` |
+| Costo | Lo estimás por sesión | Por rol y por llamada en `.gdc/usage.jsonl` |
 
 ## Pipeline
 
@@ -23,6 +23,8 @@ por task:  dev ─► alcance (git) ─► fmt ─► build ─► qa (si hay l�
 cierre:    SAST + secretos + CQ (+ SCA si cambiaron manifiestos) en paralelo ─► debugger
            suite completa ─► documenter si hubo cambio de API ─► archivo
 ```
+
+Un agente que necesita más modelo o effort lo pide (`needs_power`) y el harness lo relanza una vez con el nivel `hard` del rol; el segundo ciclo de `debugger` también sube a `hard`. Los modelos por defecto salen de `payload/models.json`.
 
 Un task bloqueado frena el plan (los siguientes suelen depender de él). SCA nunca se arregla solo: queda en "Para el humano".
 
@@ -90,10 +92,9 @@ Overrides en JSON, global `~/.claude/gdc-harness.json` o por proyecto `.gdc/conf
 
 ## Archivos en el proyecto
 
-- `.gdc/state.json`: estado (fuente de verdad).
-- `.gdc/plan.md`: vista para humanos, se regenera. No editar.
+- `.gdc/state.json`: estado del plan actual. Para verlo: `gdc status`.
 - `.gdc/usage.jsonl`: una línea por agente: rol, modelo, costo, tokens, turnos, archivos tocados y violaciones.
-- `.gdc/archive/`: planes terminados.
+- `.gdc/history.jsonl`: una línea por plan terminado.
 
 ## Convivencia con el modo interactivo
 

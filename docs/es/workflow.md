@@ -12,26 +12,27 @@ En Desktop o en cualquier sesión: `/pipeline <tarea>`. Las dos usan las mismas 
 
 ## El pipeline
 
-1. **Plan.** El Tech Leader extrae requerimientos funcionales y criterios de aceptación verificables, y escribe una lista de tasks `T-001…` en `.gdc/plan.md`. Cada task lleva:
-   - `files` y `acceptance`
+1. **Plan.** El Tech Leader extrae requerimientos funcionales y criterios de aceptación verificables, y escribe una lista de tasks `T-001…` en `.gdc/plan.json`. Un task = un commit. Cada task lleva:
+   - `title` — ya en formato de commit, `feat(api): add login`. Su tipo decide qué agentes corren
+   - `files` y `accept` (criterios de aceptación)
+   - `level` — cuánto modelo y effort necesita ([Configuración](configuration.md#potencia-por-task))
    - `sensitive: yes|no` — autenticación, criptografía, secretos, parsing de entrada externa, deserialización, consultas a BD con datos del usuario, I/O de red/archivos expuesto
-   - `change` — `new-fn`, `behavior`, `fix`, `refactor`, `config`, `style`, `docs`
    - `surface` — `ui`, `api`, `both`, `none`
 2. **Checkpoint.** Más de 3 tasks, requerimientos ambiguos o cambio de API pública / esquema de datos → muestra el plan (≤15 líneas) y espera tu OK.
 3. **Por task**, en orden:
 
 | Paso | Agente | Corre cuando |
 |---|---|---|
-| a | `ui-designer` `propose` | `surface` ui/both y `change` new-fn/behavior (pantalla nueva o rediseño). Su spec va a dev-coder como `ui_spec`. |
-| b | `dev-coder` | Siempre. |
-| c | `unit-tester` | `write+run` para new-fn/behavior/fix (el hook lo verifica con `change-detect`); `run` en Haiku para refactor/config; no corre en style/docs. |
+| a | `ui-designer` `propose` | `surface` ui/both y tipo `feat` (pantalla nueva o rediseño). Su spec va a dev-coder como `ui_spec`. |
+| b | `dev-coder` | Siempre, salvo tipos `test` y `docs`. |
+| c | `unit-tester` | `write+run` para `feat`/`fix`/`test` (el hook lo verifica con `change-detect`); `run` en Haiku para `perf`/`refactor`/`build`/`ci`/`chore`; no corre en `style`/`docs`. |
 | d | `qa` | Solo con `surface` ui/api/both. `write+run` si esa superficie cambió de comportamiento; si no, `run` en Haiku. |
 | e | `ui-designer` `review` → `apply` | `surface` ui/both y `a11y` del proyecto ≠ `none`. Los errores los corrige `apply`; después `qa` vuelve a correr. |
 | f | `sec-review` | `sensitive: yes`. |
 | — | `debugger` | Cualquier FAIL / PROD BUG / hallazgo de seguridad. Máx. 2 ciclos por task (debugger y ui-designer apply juntos); después escala a vos. |
-| g | cierre | `done` + `changed` (código y tests). Línea de commit para vos, o commit del orquestador con `agent-as-dev` ([Política de git](git-policy.md)). |
+| g | commit | [`commit.js`](tools/commit.md): cambio chico → commitea como el agente; grande o crítico → frena hasta que escribas `aprobar T-00N` y commitea con tu nombre ([Política de git](git-policy.md)). El task sale del plan. |
 
-4. **Cierre del plan** (una vez, última fase): `sec-review` sobre todos los `changed` (SCA solo si cambiaron manifiestos); los errores van a `debugger`; las vulnerabilidades de dependencias se listan para que decidas vos; los secretos encontrados se marcan para rotar; un `documenter` si cambió algo visible o la API; el plan se archiva en `.gdc/archive/<id>.md`.
+4. **Cierre del plan** (una vez, última fase): `sec-review` sobre todos los `changed` (SCA solo si cambiaron manifiestos); los errores van a `debugger`; las vulnerabilidades de dependencias se listan para que decidas vos; los secretos encontrados se marcan para rotar; un `documenter` si cambió algo visible o la API; el archivo del plan se borra y lo pendiente para vos se dice en el chat.
 
 ## Trabajo justo
 
@@ -43,27 +44,16 @@ El equipo está pensado para no trabajar de más, y los hooks lo hacen cumplir:
 - Los agentes reciben un brief corto, nunca el historial, y leen solo los rangos cambiados.
 - Las herramientas de análisis reportan solo hallazgos en líneas cambiadas ([`diff-findings`](tools/diff-findings.md)).
 
-## El plan: `.gdc/plan.md`
+## El plan: `.gdc/plan.json`
 
-```markdown
-# Plan P-20261212-1: <título>
-estado: en-curso            # en-curso | esperando-ok | bloqueado | completo
-fase: 1/2
-objetivo: <1–2 líneas>
+Escrito para Claude, no para personas: una línea por task abierto, manejado solo con [`plan.js`](tools/plan.md). Un task commiteado se borra (el historial está en git) y el plan se borra al cerrar. Para verlo: `estado` en el chat, o `plan.js status`.
 
-## Tasks
-| id | fase | estado | goal | files | changed | change | surface | api | sens | notas |
-|---|---|---|---|---|---|---|---|---|---|---|
-| T-001 | 1 | pending | … | src/a.ts | | new-fn | api | | no | |
-
-## Decisiones
-## Para el humano          # SCA, secretos a rotar, escalados, commits sugeridos
-## Traspaso                # ≤10 líneas para la fase siguiente
+```json
+{"id":"P-20261223-1","title":"login con OAuth","base":"76404e9…","phase":1,"phases":2,"closed":["T-001"],
+"tasks":[
+{"id":"T-002","title":"feat(ui): add login button","status":"todo","phase":1,"files":["src/Login.tsx"],"accept":["click → /oauth"],"surface":"ui"}
+]}
 ```
-
-Estados de task: `pending`, `in-progress`, `done`, `blocked`, `escalated`, `skipped`. Los `blocked`/`escalated` nunca se reintentan solos.
-
-Si no querés versionar los planes, agregá `.gdc/` al `.gitignore` del proyecto.
 
 ## Fases y chats nuevos
 
@@ -72,7 +62,9 @@ Si no querés versionar los planes, agregá `.gdc/` al `.gitignore` del proyecto
 - Comandos en el chat:
   - `continuar` — sigue desde la primera task abierta; si una quedó a medias, `dev-coder` revisa el diff antes de editar.
   - `estado` — resumen, no ejecuta nada.
-  - `retomar T-00N <info>` — reabre una task bloqueada o escalada con información nueva.
+  - `retomar T-00N <info>` — reabre una task bloqueada con información nueva.
+  - `aprobar T-00N` — aprueba un commit en review.
+  - `autorizo <agente> <modo|modelo|zona> [T-00N]` — permiso temporal, solo esta sesión ([Hooks](hooks.md#autorizaciones-temporales)).
   - Con la skill: `/pipeline continuar`.
 
 ## Sin intervención

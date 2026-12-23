@@ -32,8 +32,9 @@ const LOG = optVal('--log') || path.join(CFG, 'tools', 'usage-log.jsonl');
 
 // USD por millón de tokens [input, output]. Escritura de caché: 1.25× (5 min) o 2× (1 h) del input; lectura: 0.1×.
 const PRICES = [
-  [/opus-5-5|opus-5\.5/, 4, 20],
-  [/sonnet-5-5|sonnet-5\.5/, 2, 10],
+  // 5.6: sin precio publicado al 2026-12-23; se usa el de 5.5. Verificar en platform.claude.com/docs (pricing).
+  [/opus-5[-.][56]/, 4, 20],
+  [/sonnet-5[-.][56]/, 2, 10],
   [/haiku-5-5|haiku-5\.5/, 0.1, 0.5],
   [/fable|mythos/, 8, 40],
   [/opus/, 5, 25],

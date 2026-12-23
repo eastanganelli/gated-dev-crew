@@ -22,7 +22,8 @@ How to tune limits, commands, permissions, models and instructions, globally or 
 | Build, test, lint, SAST, SCA, secrets, e2e, coverage commands | — | Project `CLAUDE.md` |
 | Project keys (`a11y`, `commit_policy`, test budgets, globs…) | — | Project `CLAUDE.md` or `.gdc/config.json` |
 | Commands agents may run without asking | `permissions.allow` in `~/.claude/settings.json` | `permissions.allow` in `.claude/settings.json` or `.claude/settings.local.json` |
-| An agent's model, effort or instructions | `payload/agents/<agent>.md` + reinstall | Copy of the agent in `.claude/agents/` |
+| An agent's effort or instructions | `payload/agents/<agent>.md` + reinstall | Copy of the agent in `.claude/agents/` |
+| Model versions | `payload/models.json` + reinstall | `model:` in that copy |
 | General rules (token saving, sessions, git) | `payload/CLAUDE.md` + reinstall | Project `CLAUDE.md` |
 
 ### The three settings files
@@ -128,7 +129,12 @@ Rules:
 | `platform` | — | `web`, `flutter`, `maui`, `wpf`, `unity`, `other`: which checklist `ui-designer` uses |
 | `a11y` | `none` | `WCAG2.2-A`, `WCAG2.2-AA`, `WCAG2.2-AAA`. With `none` there is no accessibility review or axe scan |
 | `design_tokens` | — | Design-system tokens file or folder (`ui-designer` reads it and may edit it) |
-| `commit_policy` | `human-only` | `agent-as-dev` lets the orchestrator commit ([Git policy](git-policy.md)) |
+| `commit_policy` | `gated` | `gated`: small commits by the agent, large ones need your OK and carry your name. `human-only`: agents only suggest ([Git policy](git-policy.md)) |
+| `agent_name`, `agent_email` | `Claude (gated-dev-crew)`, `noreply@anthropic.com` | Author of the small commits |
+| `review_max_lines`, `review_max_files` | `150`, `8` | Above this a commit needs your review (test lines do not count) |
+| `review_globs` | see `project.js` | Critical files: any change needs your review |
+| `commit_lint` | `agents` | `all`: the git hook also validates the messages you write |
+| `model_max`, `effort_max` | `opus`, `xhigh` | Ceiling for a subagent without your authorization |
 | `test_budget_per_symbol` | `3` | New unit tests per new or modified function/method |
 | `test_budget_max` | `10` | Max new unit tests per task |
 | `e2e_budget_max` | `8` | Max new e2e/API tests per task |
@@ -177,22 +183,39 @@ Per project, in `.claude/settings.json` (JS/TS example):
 Each agent pins its model and effort in its front matter:
 
 ```yaml
-model: claude-sonnet-5-5
+model: {{MODEL_SONNET}}   # payload/models.json
 effort: medium
 ```
 
 | Agent | Model | Effort | Tech Leader per-call override |
 |---|---|---|---|
-| `tech-leader` / `/pipeline` | `claude-sonnet-5-5` | medium | — |
-| `dev-coder` | `claude-sonnet-5-5` | medium | hard task → `opus` + `high` |
-| `unit-tester` | `claude-sonnet-5-5` | medium | `run` mode → `haiku` + `low` |
-| `qa` | `claude-sonnet-5-5` | medium | `run` mode → `haiku` + `low` |
-| `ui-designer` | `claude-sonnet-5-5` | medium | `propose` for a complex screen → `opus` + `high` |
-| `debugger` | `claude-sonnet-5-5` | high | hard task → `opus` + `high` |
+| `tech-leader` / `/pipeline` | `claude-sonnet-5-6` | medium | — |
+| `dev-coder` | `claude-sonnet-5-6` | medium | by task `level` |
+| `unit-tester` | `claude-sonnet-5-6` | medium | `run` mode → `haiku` + `low` |
+| `qa` | `claude-sonnet-5-6` | medium | `run` mode → `haiku` + `low` |
+| `ui-designer` | `claude-sonnet-5-6` | medium | by `level` (complex `propose` → `hard`) |
+| `debugger` | `claude-sonnet-5-6` | high | by `level`; second cycle goes one level up |
 | `sec-review` | `claude-haiku-5-5` | low | sensitive task → `sonnet` + `medium` |
 | `documenter` | `claude-haiku-5-5` | low | — |
 
-`model` takes a full ID (recommended: it does not change by itself when a new version ships), an alias (`sonnet`, `opus`, `haiku`) or `inherit`. `effort`: `low`, `medium`, `high`, `xhigh`, `max`. Per-call overrides only accept aliases; they live in `payload/shared/tech-leader-core.md`, rule 9.
+### Model versions
+
+`payload/models.json` is the only place with version numbers. Agent files use `{{MODEL_SONNET}}` and similar, which the installer resolves; the harness reads the same file. When a new model ships: change the ID there and run `node install.js`.
+
+`claude-opus-5-6` and `claude-sonnet-5-6` need Claude Code 2.1.354 or later (`node install.js --check` tells you).
+
+### Power per task
+
+The Tech Leader sets a `level` on each task and passes `model` + `effort` on each call. The hook tells the agent which power it is running with.
+
+| Level | Model / effort | Who decides |
+|---|---|---|
+| `low` (and every `run` mode) | `haiku` / `low` | Tech Leader |
+| `std` | the agent's own | Tech Leader |
+| `hard` | `opus` / `high` | Tech Leader, or the agent asks with `REQUEST: power` (once per task) |
+| `max` | `fable` / `max` | Only you: `autorizo dev-coder fable max T-003` |
+
+The hook blocks a `hard` brief launched with less power, and anything above `model_max`/`effort_max` without your authorization. Per-call `model` only accepts aliases; per-call `effort` needs Claude Code 2.1.292 or later. If `CLAUDE_CODE_EFFORT_LEVEL` is set, it overrides both.
 
 **Globally**: edit `payload/agents/<agent>.md` and run `node install.js`.
 
@@ -225,7 +248,7 @@ In `~/.claude/CLAUDE.md` the installer writes between `<!-- gated-dev-crew:start
 |---|---|
 | Which settings files Claude Code loaded | `/status` inside Claude Code, "Setting sources" |
 | Errors in a settings file | `claude doctor` |
-| Portable paths | `node install.js --dry-run` should say `Rutas: $HOME/.claude (portable)` |
+| The installation, including that hooks really run | `node install.js --check` |
 | Installed analysis tools | `node ~/.claude/tools/ensure-tools.js --check` |
 | Project git hooks and policy | `node ~/.claude/tools/git-hooks.js status` |
 | What changed and whether tests are needed | `node ~/.claude/tools/change-detect.js` |

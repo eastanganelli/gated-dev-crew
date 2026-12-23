@@ -22,7 +22,7 @@ api_test_cmd: dotnet test tests/<Proyecto>.Api.Tests -nologo -v q --filter "Full
 ## Proyecto (gated-dev-crew)
 platform: web   # web | maui | wpf | other
 a11y: WCAG2.2-AA   # none si no aplica
-commit_policy: human-only
+commit_policy: gated   # cambio chico: commitea el agente; grande o crítico: pide tu OK y va con tu nombre. human-only: solo sugiere
 
 ## Notas
 - La calidad de código sale del propio build: en Directory.Build.props activar
@@ -32,4 +32,4 @@ commit_policy: human-only
 - e2e con Microsoft.Playwright (NUnit/MSTest) + Deque.AxeCore.Playwright; API con WebApplicationFactory. Los proyectos *.E2E se reconocen como e2e (si usás otro nombre: `e2e_globs:`).
 - MAUI/WPF: accesibilidad con AutomationProperties; ui-designer las revisa en el XAML.
 - cov_cmd con coverlet.collector deja TestResults/<guid>/coverage.cobertura.xml: changed-coverage.js lo encuentra solo.
-- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install
+- Git: mensajes en Conventional Commits. Para exigir la política también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

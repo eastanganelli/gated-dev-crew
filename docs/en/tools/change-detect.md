@@ -2,7 +2,7 @@
 
 **English** · [Español](../../es/tools/change-detect.md) · [Tools](README.md)
 
-What actually changed in the working tree compared with `HEAD`. Since commits are made by the developer, everything not yet committed is "the change". It decides whether new tests are needed.
+What actually changed in the working tree compared with `HEAD`. Each task is committed when it closes, so everything not yet committed is "the change". It decides whether new tests are needed.
 
 ```bash
 node ~/.claude/tools/change-detect.js [--base HEAD] [--files a.ts,b.ts] [--changed "src/a.ts:10-40,src/b.ts"] [--task T-001] [--json]

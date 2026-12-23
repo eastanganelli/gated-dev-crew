@@ -2,17 +2,17 @@
 
 **English** · [Español](../../es/agents/tech-leader.md) · [Agents](README.md)
 
-The orchestrator. It plans, extracts requirements, splits work into tasks and phases, delegates, applies the order gates and keeps the plan in `.gdc/plan.md` so work can be paused and resumed across chats. It never writes code, tests, docs or fixes.
+The orchestrator. It plans, extracts requirements, splits work into tasks and phases, delegates, applies the order gates and keeps the plan in `.gdc/plan.json` so work can be paused and resumed across chats. It never writes code, tests, docs or fixes.
 
 - **Start**: `claude --agent tech-leader`, or `/pipeline <task>` (the skill makes the current session act as Tech Leader with the same rules).
-- **Tools**: `Agent` (only the seven crew agents), `Read`, `Grep`, `Glob`, `Edit`/`Write` (only `.gdc/*.md`, enforced), `Bash` (only git, enforced).
-- **Model**: `claude-sonnet-5-5`, effort medium, 1 h prompt cache (the main thread waits while subagents run).
+- **Tools**: `Agent` (only the seven crew agents), `Read`, `Grep`, `Glob`, `Write` (only `.gdc/plan.json`, enforced), `Bash` (only read-only git, `plan.js` and `commit.js`, enforced).
+- **Model**: `claude-sonnet-5-6`, effort medium, 1 h prompt cache (the main thread waits while subagents run).
 - **Rules**: `payload/shared/tech-leader-core.md`, embedded at install time into `tech-leader.md` and the `/pipeline` skill.
 
 ## What it decides
 
-- Per task: `files`, `acceptance`, `sensitive`, `change` (`new-fn`, `behavior`, `fix`, `refactor`, `config`, `style`, `docs`) and `surface` (`ui`, `api`, `both`, `none`). These drive which agents run and in which mode. See [Workflow](../workflow.md).
-- Model per call: Haiku for `run` modes, Sonnet for sensitive `sec-review`, Opus for hard tasks and complex `ui-designer propose`.
+- Per task: `files`, `accept`, `sensitive`, `level`, the `title` (its commit type) and `surface` (`ui`, `api`, `both`, `none`). These drive which agents run and in which mode. See [Workflow](../workflow.md).
+- Model and effort per call, by task `level` ([table](../configuration.md#power-per-task)). It also handles `REQUEST: power` (relaunches once with more) and `REQUEST: mode` (asks you, never decides).
 - Phases of up to 4 tasks; closes a phase early on the hook's `CONTEXTO:` warning.
 
 ## Hard rules (selection)
@@ -21,7 +21,7 @@ The orchestrator. It plans, extracts requirements, splits work into tasks and ph
 - `BLOCKED`/`ESCALATE` → fix the brief and retry once; a second failure escalates to you. A flow block from the hook (`BLOQUEADO (flujo)`) is corrected as the message says and does not count as a retry.
 - Trusts subagent reports; never re-reads touched files.
 - Commands and project keys come from the project's `CLAUDE.md`; it never invents them.
-- Unattended mode (message says "desatendido"): never asks; anything for you goes to "Para el humano".
+- Unattended mode (message says "desatendido"): never asks; anything for you is stored with `plan.js human` and printed at the end.
 - Git per [Git policy](../git-policy.md).
 
 ## Brief
@@ -31,7 +31,7 @@ task_id: T-001
 goal: <one line>
 files: [src/x.py]              # editable by dev-coder/debugger
 changed: [src/x.py:40-72]      # for testers/reviewers: copied from DONE/FIXED
-change: new-fn|behavior|fix|refactor|config|style|docs
+level: hard|max                # only when it applies
 mode: write+run|run            # unit-tester, qa
 mode: propose|review|apply     # ui-designer
 surface: ui|api|both           # qa, ui-designer

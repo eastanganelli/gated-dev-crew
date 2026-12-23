@@ -1,12 +1,14 @@
 {
   "name": "gated-dev-crew",
-  "version": "1.0.0",
-  "description": "Gated Dev Crew: equipo de subagentes para Claude Code. Plan → código → tests unitarios → UI/API → diseño y accesibilidad → fix → docs; los commits son del humano, con un Tech Leader que delega.",
+  "version": "2.0.0",
+  "description": "Gated Dev Crew: equipo de subagentes para Claude Code. Plan → código → tests unitarios → UI/API → diseño y accesibilidad → fix → docs; commits chicos del agente, grandes con tu OK y tu nombre.",
   "bin": {
     "gated-dev-crew": "install.js"
   },
   "scripts": {
     "install-agents": "node install.js",
+    "update-agents": "node install.js --update",
+    "check-agents": "node install.js --check",
     "uninstall-agents": "node install.js --uninstall",
     "test": "node --test test/tools.test.js"
   },

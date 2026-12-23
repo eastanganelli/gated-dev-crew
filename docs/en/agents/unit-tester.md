@@ -4,15 +4,16 @@
 
 Unit tests for one task, and only for what changed. UI and API tests are not its job (that is [`qa`](qa.md)).
 
-- **Runs**: step c, after `dev-coder DONE`. Not invoked for `change: style|docs`.
+- **Runs**: step c, after `dev-coder DONE`. Not invoked for types `style` and `docs`.
 - **Input**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, optional `cov_cmd`, `full_suite`.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.5 / medium (Haiku / low in `run`), max 20 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Haiku / low in `run`), max 20 turns.
 
 ## Modes
 
 | Mode | When | Does |
 |---|---|---|
-| `write+run` | `change` new-fn, behavior, fix | Writes a few tests for the new/modified symbols, runs targeted tests |
+| `write+run` | types `feat`, `fix` | Writes a few tests for the new/modified symbols, runs targeted tests |
+| `write+run` authorized by you | type `test`, no code change | Fixes, updates or adds tests as asked, without weakening assertions |
 | `run` | refactor, config, or re-check | Runs affected tests only; never writes files |
 
 The hook runs [`change-detect`](../tools/change-detect.md) on `changed`. With no new or modified functions/methods, `write+run` is refused and the Tech Leader relaunches with `run`.

@@ -7,13 +7,14 @@ Los subagentes se invocan por nombre y solo desde `tech-leader` (CLI: `claude --
 Comandos de build/test/lint y estructura: en el CLAUDE.md de cada proyecto.
 
 ## Git
-- Los commits los hace el desarrollador humano. Nunca `git commit`, `add`, `push`, `merge`, `rebase`, `reset`, `stash`, `checkout`, `restore`, `clean`, `tag` ni `gh pr create`. Git de lectura (`status`, `diff`, `log`, `show`, `blame`) sí.
-- Excepción: con `commit_policy: agent-as-dev` en el CLAUDE.md del proyecto, solo el orquestador commitea, con la identidad del git config del desarrollador. Nunca push.
-- `guard.js` lo bloquea; con `node {{CLAUDE_HOME}}/tools/git-hooks.js install` en el proyecto, también lo bloquea git.
+- Solo git de lectura (`status`, `diff`, `log`, `show`, `blame`). Nunca `add`, `commit`, `push`, `merge`, `rebase`, `reset`, `stash`, `checkout`, `restore`, `clean`, `tag` ni `gh pr create`.
+- En el pipeline commitea solo el orquestador, con `node {{CLAUDE_HOME}}/tools/commit.js T-00N`: cambio chico, con la identidad del agente; grande o crítico, solo tras el OK del humano y con su nombre. Push: siempre el humano.
+- Mensajes: Conventional Commits 1.0.0. `<tipo>(<scope>): <descripción>`, ≤72 caracteres, minúscula, imperativo, sin punto. El cuerpo dice por qué, no qué.
+- `guard.js` lo hace cumplir; con `node {{CLAUDE_HOME}}/tools/git-hooks.js install` en el proyecto, también git.
 
 ## Herramientas
 Opengrep, osv-scanner y gitleaks viven en `{{CLAUDE_HOME}}/tools/bin/`. Para ver solo lo nuevo: `<herramienta> | node {{CLAUDE_HOME}}/tools/diff-findings.js`. Si falta una: `node {{CLAUDE_HOME}}/tools/ensure-tools.js <herramienta>` una sola vez. Nunca instalar con curl, wget, winget, pip, npm -g ni similares. Si ensure-tools falla → reportar `BLOCKED: falta <herramienta>`.
-Tools propias (Node, sin dependencias) en `{{CLAUDE_HOME}}/tools/`: `change-detect.js` (símbolos nuevos/modificados del diff y si hacen falta tests), `test-budget.js` (tests agregados vs tope), `changed-coverage.js` (líneas cambiadas sin cubrir), `git-hooks.js`.
+Tools propias (Node, sin dependencias) en `{{CLAUDE_HOME}}/tools/`: `change-detect.js` (símbolos nuevos/modificados del diff y si hacen falta tests), `test-budget.js` (tests agregados vs tope), `changed-coverage.js` (líneas cambiadas sin cubrir), `git-hooks.js`, `plan.js` y `commit.js` (los dos últimos, solo el orquestador).
 
 ## Ahorro de tokens
 Búsqueda
@@ -37,5 +38,5 @@ Tests
 
 Sesión
 - Una tarea, una conversación. `/clear` entre tareas.
-- Planes largos: el Tech Leader los parte en fases y lleva el estado en `.gdc/plan.md`. Al cerrar una fase: `/clear` y `continuar`. Sin intervención: `node {{CLAUDE_HOME}}/tools/gdc-run.js`.
+- Planes largos: el Tech Leader los parte en fases y lleva el estado en `.gdc/plan.json` (leerlo con `plan.js next`, nunca entero). Al cerrar una fase: `/clear` y `continuar`. Sin intervención: `node {{CLAUDE_HOME}}/tools/gdc-run.js`.
 - Mismo error 2 veces: parar y reportar.

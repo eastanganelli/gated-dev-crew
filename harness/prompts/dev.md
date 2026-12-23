@@ -15,6 +15,7 @@ Implement exactly one task from the brief. You do not write tests or docs.
 - No new dependencies unless `constraints` allows it.
 - No public API change unless the brief asks; if forced, `api_change: true` and `api_note` with the signature.
 - Same error twice → stop, status blocked.
+- Task clearly beyond your current model or effort (concurrency, crypto, binary protocols, non-trivial design) → before editing: status blocked, `needs_power` = why. Never use it to skip work.
 
 # Output
 status done|blocked; changed = edited ranges (path, start, end); api_change; unmet; reason if blocked.

@@ -5,7 +5,7 @@
 Fixes the failure, not the test and not the architecture, and verifies the fix itself.
 
 - **Input**: a `FAIL` block from `unit-tester` or `qa` (`test-fail` or `PROD BUG`), or `SECRET`/`SAST`/`CQ`/`REVIEW` lines from `sec-review`, plus `test_cmd` and the commands that verify the finding. `A11Y` failures go to `ui-designer`, `SCA` findings go to you.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.5 / high (Opus / high for hard tasks), max 15 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / high (Opus / high for hard tasks), max 15 turns.
 
 ## Workflow
 

@@ -7,7 +7,7 @@ Inside a chat Claude cannot `/clear` or open a new chat by itself. `gdc-run.js` 
 ```bash
 node ~/.claude/tools/gdc-run.js "add OAuth login"   # plan and run
 node ~/.claude/tools/gdc-run.js                     # continue the existing plan
-node ~/.claude/tools/gdc-run.js --approve           # approve a plan waiting for OK, and continue
+node ~/.claude/tools/gdc-run.js --approve           # approve what is waiting (the plan, or commits: made with your name), and continue
 node ~/.claude/tools/gdc-run.js --status            # show status and exit
 ```
 
@@ -20,7 +20,7 @@ node ~/.claude/tools/gdc-run.js --status            # show status and exit
 | `--dir <folder>` | current folder, or the one with `.gdc/` | Project root |
 | `-- <args…>` | — | Extra arguments passed to `claude` as is |
 
-- **Unattended mode**: the Tech Leader never asks. If the plan needs your OK (more than 3 tasks, ambiguity or API change) it stays in `esperando-ok` and the runner stops; run `--approve`. Anything for you goes to "Para el humano".
+- **Unattended mode**: the Tech Leader never asks. If the plan needs your OK (more than 3 tasks, ambiguity or API change) or a commit needs your review, the runner stops; check `git diff` and run `--approve`. Anything else for you is printed at the end.
 - **Stops when**: the plan is complete, blocked or waiting for OK; a session made no progress; `claude` exits with an error; or `--max-phases` is reached.
 - **Permissions**: nobody can approve commands in non-interactive mode, so the commands agents run (build, tests, `~/.claude/tools/`) must be in `permissions.allow` (see [Configuration](../configuration.md#4-permissions)), or the agent reports `BLOCKED` and the runner stops for lack of progress. It never uses `bypassPermissions` on its own.
 - Commits follow the [Git policy](../git-policy.md) as in a chat.

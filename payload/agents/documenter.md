@@ -2,7 +2,7 @@
 name: documenter
 description: Actualiza documentación una sola vez al final del plan, con la lista acumulada de cambios. Solo si hubo API CHANGE o cambio visible al usuario.
 tools: Read, Write, Edit, Grep, Glob
-model: claude-haiku-5-5
+model: {{MODEL_HAIKU}}
 effort: low
 omitClaudeMd: true
 maxTurns: 10
@@ -29,7 +29,7 @@ Read only `changed` ranges (±20 lines) and existing doc entry points.
 
 # Constraints
 - Never change executable logic. No statements, signatures, imports.
-- Never run git write commands (add, commit, stash, checkout, restore, reset, push, apply). Read-only git (status, diff, log, show) is fine. Commits are the human's (or the orchestrator's, if the project allows it).
+- Never run git write commands (add, commit, stash, checkout, restore, reset, push, apply). Read-only git (status, diff, log, show) is fine. Commits go through the orchestrator.
 - Docstrings/comments in code files allowed. Logic lines untouched.
 - If a docstring edit would require logic change → `SKIP` that item, report.
 - No generated docs, no diagrams, no new files unless brief names them.

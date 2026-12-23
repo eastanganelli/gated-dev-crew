@@ -21,7 +21,7 @@ e2e_cmd: flutter test integration_test/{files}
 ## Proyecto (gated-dev-crew)
 platform: flutter
 a11y: WCAG2.2-AA   # none si no aplica
-commit_policy: human-only
+commit_policy: gated   # cambio chico: commitea el agente; grande o crítico: pide tu OK y va con tu nombre. human-only: solo sugiere
 
 ## Notas
 - analysis_options.yaml con flutter_lints o very_good_analysis.
@@ -30,4 +30,4 @@ commit_policy: human-only
 - build_cmd usa analyze porque compila el análisis completo en segundos; flutter build es lento para cada task.
 - e2e con integration_test/ (o patrol). Accesibilidad en widget tests: `expect(tester, meetsGuideline(textContrastGuideline))`, `androidTapTargetGuideline`, `iOSTapTargetGuideline`, `labeledTapTargetGuideline`.
 - cov_cmd deja coverage/lcov.info: changed-coverage.js lo lee solo.
-- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install
+- Git: mensajes en Conventional Commits. Para exigir la política también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

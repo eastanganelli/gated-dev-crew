@@ -2,14 +2,10 @@
 /*
  * git-policy.js — decide si un comando de shell puede tocar el repositorio.
  *
- * Política (commit_policy del proyecto):
- *   human-only    (default) git solo de lectura. Commits, staging, push, etc. los hace el humano.
- *   agent-as-dev  además, el orquestador (hilo principal, nunca un subagente) puede:
- *                   git add <rutas explícitas del plan>
- *                   git commit --no-gpg-sign -m "<tipo>: … [T-00N]"   (T-00N en estado done)
- *                 con la identidad del git config del desarrollador (no se puede cambiar).
- *   En ambas: push, merge, rebase, reset, tag, stash, checkout/switch/restore, clean, amend,
- *   --no-verify, cambios de identidad y gh pr/release quedan prohibidos.
+ * Git directo es solo de lectura para los agentes, con cualquier commit_policy. Los commits pasan por
+ * tools/commit.js (orquestador), que decide si van como el agente o necesitan el OK del humano.
+ * Push, merge, rebase, reset, tag, stash, checkout/switch/restore, clean, amend, --no-verify, cambios
+ * de identidad y gh pr/release: siempre del humano.
  *
  * El análisis separa ; && || | & saltos de línea, $(…), `…`, <(…), y entra en bash -c, sh -c,
  * pwsh -Command, cmd /c, eval, env, xargs, sudo, etc. Es lista blanca: un subcomando de git
@@ -129,33 +125,6 @@ const base = (t) => String(t || '').replace(/\\/g, '/').split('/').pop().replace
 const isAssign = (t) => /^[A-Za-z_][A-Za-z0-9_]*=/.test(t);
 
 // ------------------------------------------------------------------ git
-function commitMessage(args) {
-  const msgs = [];
-  for (let i = 0; i < args.length; i++) {
-    const a = args[i];
-    if (a === '-m' || a === '--message') msgs.push(args[++i] || '');
-    else if (a.startsWith('--message=')) msgs.push(a.slice(10));
-    else if (/^-[A-Za-z]*m/.test(a) && !a.startsWith('--')) {
-      const rest = a.slice(a.indexOf('m') + 1);
-      msgs.push(rest || args[++i] || '');
-    }
-  }
-  return msgs.join('\n');
-}
-
-function shortFlags(args) {
-  // -am "x" → letras a, m (corta en m porque toma valor)
-  const out = new Set();
-  for (const a of args) {
-    if (!/^-[A-Za-z]/.test(a) || a.startsWith('--')) continue;
-    for (const ch of a.slice(1)) {
-      out.add(ch);
-      if (ch === 'm' || ch === 'F' || ch === 'C' || ch === 'c') break;
-    }
-  }
-  return out;
-}
-
 function checkGit(args, ctx, envAssigns) {
   const deny = (why) => ({ ok: false, reason: why });
   for (const e of envAssigns) {
@@ -221,49 +190,11 @@ function checkGit(args, ctx, envAssigns) {
       break;
     case 'add':
     case 'commit':
-      return checkAgentWrite(sub, rest, ctx);
+      return deny('git ' + sub + ' directo no permitido');
     default:
       break;
   }
-  return deny('git ' + sub + (ctx.policy === 'agent-as-dev' ? ' (solo lo hace el humano)' : ''));
-}
-
-function checkAgentWrite(sub, rest, ctx) {
-  const deny = (why) => ({ ok: false, reason: why });
-  if (ctx.policy !== 'agent-as-dev') return deny('git ' + sub + ': commit_policy human-only — solo el desarrollador humano hace staging y commits');
-  if (!ctx.isOrchestrator) return deny('git ' + sub + ': solo el orquestador (tech-leader) puede, nunca un subagente');
-  if (sub === 'add') {
-    const flags = shortFlags(rest);
-    if (rest.some((a) => /^(-A|--all|-u|--update|-f|--force|-p|--patch|-i|--interactive|-e|--edit|--pathspec-from-file.*|--chmod.*|-N|--intent-to-add)$/.test(a)) ||
-        ['A', 'u', 'f', 'p', 'i', 'e', 'N'].some((f) => flags.has(f))) return deny('git add: solo rutas explícitas, sin -A/-u/-f/-p');
-    const paths = rest.filter((a) => a !== '--' && !a.startsWith('-'));
-    if (!paths.length) return deny('git add sin rutas');
-    for (const p of paths) {
-      if (/^(\.|\.\/|\*|:\/|:|\/)$/.test(p) || /[*?[\]]/.test(p) || /^:/.test(p)) return deny('git add ' + p + ': ruta comodín');
-      if (ctx.planFiles && !ctx.planFiles(p)) return deny('git add ' + p + ': no figura en .gdc/plan.md');
-    }
-    return { ok: true };
-  }
-  // commit
-  const bad = ['--amend', '--no-verify', '--author', '--date', '--reset-author', '--allow-empty', '--allow-empty-message',
-    '--fixup', '--squash', '-S', '--gpg-sign', '-F', '--file', '-C', '--reuse-message', '-c', '--reedit-message',
-    '-a', '--all', '--interactive', '--patch', '-p', '--include', '-i', '-n', '--trailer', '--signoff', '-s', '--no-edit', '-e', '--edit',
-    '--pathspec-from-file', '--template', '-t', '--cleanup'];
-  for (const a of rest) {
-    const k = a.split('=')[0];
-    if (bad.includes(k)) return deny('git commit ' + k + ' no permitido');
-  }
-  const flags = shortFlags(rest);
-  for (const f of ['a', 'n', 'S', 'F', 'C', 'c', 'p', 'i', 's', 'e', 't']) if (flags.has(f)) return deny('git commit -' + f + ' no permitido');
-  if (!rest.includes('--no-gpg-sign')) return deny('git commit: agregar --no-gpg-sign (las firmas quedan para los commits del humano)');
-  const msg = commitMessage(rest);
-  if (!msg.trim()) return deny('git commit: falta -m "<mensaje>"');
-  const ids = msg.match(/\bT-\d+\b/g) || [];
-  if (!ids.length) return deny('git commit: el mensaje tiene que nombrar el task (T-00N)');
-  if (ctx.taskDone) {
-    for (const id of ids) if (!ctx.taskDone(id)) return deny('git commit: ' + id + ' no está done en .gdc/plan.md');
-  }
-  return { ok: true };
+  return deny('git ' + sub + ' (solo lo hace el humano)');
 }
 
 function checkGh(args) {
@@ -359,4 +290,4 @@ function checkSegment(seg, ctx, depth) {
   return { ok: true };
 }
 
-module.exports = { check, tokenize, commitMessage };
+module.exports = { check, tokenize };

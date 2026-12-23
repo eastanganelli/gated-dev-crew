@@ -1,36 +1,67 @@
-# Git policy: commits are the developer's
+# Git policy: who commits, and with which name
 
 **English** · [Español](../es/git-policy.md) · [Docs index](README.md)
 
-No agent stages, commits or pushes by default. Each project chooses its policy with `commit_policy` in its `CLAUDE.md` (or `.gdc/config.json`).
+Agents never run `git add`, `git commit` or any other git write. The orchestrator commits through one tool, [`commit.js`](tools/commit.md): one plan task = one commit. Pushing is always yours.
 
-## Policies
+## Policies (`commit_policy` in the project's `CLAUDE.md` or `.gdc/config.json`)
 
-| Policy | Subagents | Orchestrator (`tech-leader` or `/pipeline`) |
+| Policy | Small change | Large or critical change |
 |---|---|---|
-| `human-only` (default) | Read-only git | Read-only git. When a task closes it writes `COMMIT T-00N: <message> — files: …` under "Para el humano" in `.gdc/plan.md` |
-| `agent-as-dev` | Read-only git | `git add <paths from the plan>` and `git commit --no-gpg-sign -m "<type>(<scope>): … [T-00N]"`, one commit per task, only when the task is `done` |
+| `gated` (default) | Commits by itself as the agent (`agent_name` / `agent_email`) | Stops and asks you. After your OK it commits with **your** `user.name` and `user.email` |
+| `human-only` | Prints the suggested message | Same |
 
-**Read-only git** = `status`, `diff`, `log`, `show`, `blame`, `ls-files`, `rev-parse`, `grep`, `fetch`, `branch`/`tag`/`stash`/`remote` listing, `config --get`, and similar.
+`agent-as-dev` (old name) now means `gated`. An unknown value falls back to `human-only`.
 
-**Always blocked**, in both policies: `push`, `pull`, `merge`, `rebase`, `reset`, `revert`, `cherry-pick`, `tag` (create/delete), `stash` (save), `checkout`, `switch`, `restore`, `clean`, `apply`, `rm`, `mv`, `--amend`, `--no-verify`, `--author`, `--date`, `-a`/`--all` on commit, `git add -A`/`.`/wildcards, `git -c` (except harmless options such as `core.quotepath`), `GIT_*` variables, `git config` writes, and `gh pr create`/`merge`, `gh release`, `gh api` with writes.
+The default agent identity is `Claude (gated-dev-crew) <noreply@anthropic.com>`. GitHub links that address to its Claude account, so it shows up as a contributor. Use another `agent_email` if you have a bot account.
 
-## Authorship with `agent-as-dev`
+## What counts as large or critical
 
-- The commit uses the identity in **your** `git config` (`user.name`, `user.email`). Agents cannot change it: `--author`, `-c user.*`, `GIT_AUTHOR_*`/`GIT_COMMITTER_*` and `git config user.*` are blocked, and the git hook checks the identity again.
-- Claude Code adds its `Co-Authored-By` trailer unless you turn it off in `settings.json` (`attribution` or `includeCoAuthoredBy`, depending on your version). Keeping it is recommended: the history shows which commits came from the pipeline.
-- `--no-gpg-sign` is required: signed commits remain proof that **you** reviewed the change.
-- `git add` only takes explicit paths that appear in `.gdc/plan.md` (the task's `files`/`changed`, which include the test files).
+Decided by code, not by the model. Any of these asks for your review:
+
+- More than `review_max_lines` (150) changed lines, not counting tests, or more than `review_max_files` (8) files.
+- Files in `review_globs`: dependency manifests and lockfiles, CI, Docker, Terraform, migrations, SQL, security rules, `auth/`, `security/`, `crypto/`, `CLAUDE.md`, `.claude/`, `.gdc/`.
+- The task is `sensitive`, `level: hard|max`, changes the public API, or its title has `!` (breaking change).
+- It deletes files, or touches files you had already modified before the task started.
+- It is the first commit of the repo.
+
+## Approving
+
+The chat shows the title, reasons and files. Review with `git diff` and type:
+
+| You type | Effect |
+|---|---|
+| `aprobar T-003` (`approve T-003`) | Approves that commit |
+| `aprobar todo` | Approves every commit in review |
+| `ok`, `sí`, `dale` | Same, only if exactly one commit is in review and that is the whole message |
+
+The `UserPromptSubmit` hook records it, so the model cannot approve on your behalf. The approval is tied to the exact content you reviewed: if a file changes afterwards, it expires and you are asked again. It is used once and lasts 24 h at most.
+
+From your own terminal you can also run `node ~/.claude/tools/commit.js T-003`: without `GDC_AGENT` it commits directly as you.
+
+## Commit messages: Conventional Commits 1.0.0
+
+```
+<type>(<scope>)!: <description>        ≤72 chars, lowercase, imperative, no final period
+
+<why, optional>
+
+BREAKING CHANGE: <what breaks>         only with "!"
+Refs: P-20261223-1/T-003               added by commit.js
+```
+
+Types: `feat`, `fix`, `perf`, `refactor`, `docs`, `test`, `style`, `build`, `ci`, `chore`, `revert`.
+
+The task title in the plan **is** the commit title. It names the task, decides which agents run (see [Workflow](workflow.md)) and, once committed, the git history replaces the task record.
 
 ## The three protection layers
 
-1. **`guard.js` (PreToolUse on Bash).** Parses every command, including `;`, `&&`, `||`, pipes, `$(…)`, backticks, `bash -c`, `sh -c`, `pwsh -Command`, `cmd /c`, `eval`, `env`, `xargs`, `sudo`, `node -e`/`python -c` with git inside, a program held in a variable, `git -C`, `git -c` and `git-<cmd>` forms. It is an allowlist: an unknown git subcommand (or an alias such as `git ci`) is blocked. Applies to the crew's subagents in any project, and to any Claude Code session in a project with `.gdc/` or a declared `commit_policy`. Your other projects behave as usual.
+1. **`guard.js` (PreToolUse on Bash).** Parses every command, including `;`, `&&`, pipes, `$(…)`, `bash -c`, `pwsh -Command`, `eval`, `xargs`, `node -e` with git inside, `git -C`, `git -c` and `git-<cmd>` forms. Allowlist of read-only git: anything else is blocked. It also blocks unsetting `GDC_AGENT` and writing approval files. Applies to the crew's subagents in any project, and to any Claude Code session in a project with `.gdc/` or a declared `commit_policy`.
 2. **`GDC_AGENT=1`.** The installer adds it to the `env` of `~/.claude/settings.json`, so every command Claude Code launches carries it. Your terminal does not.
-3. **Project git hooks** (optional, recommended): `node ~/.claude/tools/git-hooks.js install`. With `GDC_AGENT=1`, `pre-push` always rejects; `pre-commit` rejects unless `agent-as-dev`, and then requires author and committer to match your `git config` (ignoring `-c` overrides and `GIT_*` variables). This covers what command parsing cannot see, such as a script that calls git. See [git-hooks](tools/git-hooks.md).
-
-From your own terminal you commit and push as always.
+3. **Project git hooks** (optional, recommended): `node ~/.claude/tools/git-hooks.js install`. With `GDC_AGENT=1`, `pre-push` always rejects, `pre-commit` accepts only `commit.js`, and `commit-msg` validates the message. See [git-hooks](tools/git-hooks.md).
 
 ## Limits
 
-- Layer 1 sees commands, not what a script does internally; layer 3 covers that for commits and pushes.
-- Someone with shell access can always remove a local hook. The layers protect against agents, not against the machine's owner.
+- Layer 1 sees commands, not what a script does internally; layer 3 covers that for commits and pushes. A script written on purpose to forge the pass file could still get through: the layers protect against mistakes and shortcuts, not against malicious code running as you.
+- `UserPromptSubmit` also fires for turns Claude Code starts by itself (scheduled tasks, background reports), and the hook input does not say which is which. Only orders at the very start of the message count, which leaves out wrapped reports, but a scheduled task whose text is literally `aprobar T-003` would count.
+- Commits made by `commit.js` are not signed (`--no-gpg-sign`), including the ones with your name. If your branch requires signatures, use `human-only`.

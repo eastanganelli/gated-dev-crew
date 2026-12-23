@@ -2,16 +2,17 @@
 /*
  * git-hooks.js — tercera capa contra commits/push de los agentes, a nivel git del proyecto.
  *
- *   node git-hooks.js install   [--project <dir>]   instala pre-commit y pre-push en .git/hooks
+ *   node git-hooks.js install   [--project <dir>]   instala los tres hooks en .git/hooks
  *   node git-hooks.js uninstall [--project <dir>]   los quita (restaura los hooks previos)
  *   node git-hooks.js status    [--project <dir>]
- *   node git-hooks.js check pre-commit|pre-push     (lo llaman los hooks; no usar a mano)
+ *   node git-hooks.js check <hook> [archivo]        (lo llaman los hooks; no usar a mano)
  *
  * Cómo distingue al agente: Claude Code exporta GDC_AGENT=1 (env de settings.json, lo agrega el
  * instalador). Tu terminal no la tiene, así que vos commiteás y pusheás normal.
  *   pre-push   con GDC_AGENT=1 → siempre rechaza.
- *   pre-commit con GDC_AGENT=1 → rechaza salvo commit_policy: agent-as-dev, y aun así exige
- *              que autor y committer sean los del git config (tu nombre y mail).
+ *   pre-commit con GDC_AGENT=1 → rechaza salvo que venga de tools/commit.js (pase de un solo uso
+ *              en .git/) y que autor y committer sean exactamente los que ese pase indica.
+ *   commit-msg valida Conventional Commits: siempre para agentes; con commit_lint: all, también para vos.
  * Un hook previo (que no sea nuestro) se renombra a <hook>.local y se sigue ejecutando después.
  * Con core.hooksPath (husky, lefthook…) no escribe nada: imprime la línea a agregar.
  */
@@ -19,9 +20,11 @@
 const fs = require('fs');
 const path = require('path');
 const P = require('./lib/project');
+const C = require('./lib/commit');
+const M = require('./lib/commit-msg');
 
 const MARK = '# gated-dev-crew git-hook';
-const HOOKS = ['pre-commit', 'pre-push'];
+const HOOKS = ['pre-commit', 'commit-msg', 'pre-push'];
 const args = process.argv.slice(2);
 const opt = (n, d) => {
   const i = args.indexOf(n);
@@ -29,12 +32,14 @@ const opt = (n, d) => {
 };
 
 function script(hook) {
+  // commit-msg corre siempre: check() decide si le toca al humano (commit_lint: all).
+  const when = hook === 'commit-msg' ? '' : '[ -n "$GDC_AGENT" ] && ';
   return [
     '#!/bin/sh',
     MARK + ' (node "$GDC_TOOLS/git-hooks.js" uninstall para quitarlo)',
     'GDC_TOOLS="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/tools"',
-    'if [ -n "$GDC_AGENT" ] && command -v node >/dev/null 2>&1 && [ -f "$GDC_TOOLS/git-hooks.js" ]; then',
-    '  node "$GDC_TOOLS/git-hooks.js" check ' + hook + ' || exit 1',
+    'if ' + when + 'command -v node >/dev/null 2>&1 && [ -f "$GDC_TOOLS/git-hooks.js" ]; then',
+    '  node "$GDC_TOOLS/git-hooks.js" check ' + hook + (hook === 'commit-msg' ? ' "$1"' : '') + ' || exit 1',
     'elif [ -n "$GDC_AGENT" ]; then',
     '  echo "gated-dev-crew: GDC_AGENT=1 y no encuentro node o $GDC_TOOLS/git-hooks.js para validar: rechazado" >&2; exit 1',
     'fi',
@@ -55,8 +60,8 @@ function hooksDir(root) {
 function install(root) {
   const h = hooksDir(root);
   if (h.custom) {
-    console.log('core.hooksPath = ' + h.custom + ' (husky/lefthook). Agregá al principio de pre-commit y pre-push:');
-    for (const k of HOOKS) console.log('  [ -n "$GDC_AGENT" ] && { node "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/tools/git-hooks.js" check ' + k + ' || exit 1; }');
+    console.log('core.hooksPath = ' + h.custom + ' (husky/lefthook). Agregá al principio de cada hook:');
+    for (const k of HOOKS) console.log('  [ -n "$GDC_AGENT" ] && { node "${CLAUDE_CONFIG_DIR:-$HOME/.claude}/tools/git-hooks.js" check ' + k + (k === 'commit-msg' ? ' "$1"' : '') + ' || exit 1; }');
     return;
   }
   if (!h.dir) throw new Error('no es un repo git');
@@ -102,33 +107,34 @@ function status(root) {
   console.log('GDC_AGENT en esta terminal: ' + (process.env.GDC_AGENT ? 'sí (¿sos un agente?)' : 'no'));
 }
 
-function check(hook) {
-  if (!process.env.GDC_AGENT) process.exit(0);
+function check(hook, file) {
+  const agent = !!process.env.GDC_AGENT;
   const root = P.projectRoot(process.cwd());
-  const cfg = P.loadConfig(root);
   const no = (msg) => {
     process.stderr.write('gated-dev-crew: ' + msg + '\n');
     process.exit(1);
   };
+  if (hook === 'commit-msg') {
+    if (!agent && P.loadConfig(root).commit_lint !== 'all') return;
+    const e = M.lintMessage(fs.readFileSync(path.resolve(file), 'utf8'));
+    if (e.length) no('mensaje de commit: ' + e.join('; '));
+    return;
+  }
+  if (!agent) return;
   if (hook === 'pre-push') no('push rechazado: solo el desarrollador humano hace push.');
   if (hook === 'pre-commit') {
-    if (cfg.commit_policy !== 'agent-as-dev') no('commit rechazado (commit_policy: human-only): solo el desarrollador humano commitea.');
-    // Identidad de los archivos de config, sin overrides de `git -c` ni GIT_CONFIG_* del entorno.
-    const env = {};
-    for (const [k, v] of Object.entries(process.env)) if (!/^GIT_(CONFIG|AUTHOR|COMMITTER)/.test(k)) env[k] = v;
-    const cfgGet = (k) => {
-      const r = require('child_process').spawnSync('git', ['config', '--get', k], { cwd: root, encoding: 'utf8', env, windowsHide: true });
-      return r.status === 0 ? r.stdout.trim() : '';
-    };
-    const name = cfgGet('user.name');
-    const mail = cfgGet('user.email');
-    const ident = (v) => (P.git(root, ['var', v]) || '').trim();
-    const want = name + ' <' + mail + '>';
-    for (const v of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
-      const got = ident(v).replace(/\s+\d+\s+[+-]\d{4}$/, '');
-      if (!name || !mail || got !== want) no('commit rechazado: ' + v + ' = "' + got + '" ≠ git config "' + want + '".');
+    let pass = null;
+    try {
+      pass = JSON.parse(fs.readFileSync(C.passFile(root), 'utf8'));
+    } catch (e) { /* sin pase */ }
+    if (!pass || !process.env.GDC_COMMIT || pass.nonce !== process.env.GDC_COMMIT || Date.now() - pass.ts > 3e5) {
+      no('commit rechazado: los agentes commitean solo con tools/commit.js.');
     }
-    process.exit(0);
+    const want = pass.name + ' <' + pass.email + '>';
+    for (const v of ['GIT_AUTHOR_IDENT', 'GIT_COMMITTER_IDENT']) {
+      const got = (P.git(root, ['var', v]) || '').trim().replace(/\s+\d+\s+[+-]\d{4}$/, '');
+      if (got !== want) no('commit rechazado: ' + v + ' = "' + got + '" ≠ "' + want + '".');
+    }
   }
 }
 
@@ -139,7 +145,7 @@ function main() {
     if (cmd === 'install') install(root);
     else if (cmd === 'uninstall') uninstall(root);
     else if (cmd === 'status') status(root);
-    else if (cmd === 'check') check(args[1]);
+    else if (cmd === 'check') check(args[1], args[2]);
     else {
       process.stdout.write(fs.readFileSync(__filename, 'utf8').split('*/')[0].replace(/^#!.*\n\/\*\n?/, '').replace(/^ \* ?/gm, ''));
     }

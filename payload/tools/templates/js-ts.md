@@ -24,7 +24,7 @@ a11y_cmd: npx eslint -f @microsoft/eslint-formatter-sarif {files}
 platform: web
 a11y: WCAG2.2-AA   # none si el proyecto no lo necesita
 design_tokens: src/styles/tokens.css
-commit_policy: human-only   # agent-as-dev: el orquestador commitea con tu identidad
+commit_policy: gated   # cambio chico: commitea el agente; grande o crítico: pide tu OK y va con tu nombre. human-only: solo sugiere
 
 ## Notas
 - lint_cmd necesita la dependencia de desarrollo @microsoft/eslint-formatter-sarif (ESLint 9 ya no trae el formato unix).
@@ -35,4 +35,4 @@ commit_policy: human-only   # agent-as-dev: el orquestador commitea con tu ident
 - e2e/API con Playwright: `webServer` en playwright.config (levanta y baja la app en cada corrida), `trace: 'retain-on-failure'`, un project `api` para los tests de API. Specs en e2e/ o *.e2e.ts (si viven en otro lado: `e2e_globs:`).
 - Accesibilidad: dependencia de desarrollo @axe-core/playwright; a11y_cmd con eslint-plugin-jsx-a11y (o vuejs-accessibility / eslint-plugin-svelte a11y) en la config de ESLint.
 - cov_cmd deja coverage/coverage-final.json: changed-coverage.js lo lee solo.
-- Git: con commit_policy: human-only los agentes no commitean. Para bloquearlo también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install
+- Git: mensajes en Conventional Commits. Para exigir la política también a nivel git: node {{CLAUDE_HOME}}/tools/git-hooks.js install

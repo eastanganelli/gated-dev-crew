@@ -17,6 +17,7 @@ payload/                   everything that gets installed
   tools/lib/*.js           shared library (project config, diff, symbols, git policy, coverage)
   tools/templates/         project CLAUDE.md per stack + settings.env example
   CLAUDE.md                global rules block
+  models.json              model versions, used by the installer and the harness
   settings.fragment.json   hooks, denies and env merged into settings.json
 test/tools.test.js         tests for tools, library and hooks (node:test)
 docs/en, docs/es           documentation, same file names in both languages
@@ -27,8 +28,8 @@ harness/                   code-driven orchestrator (separate package, ESM)
 
 1. **Enforce in code what matters.** If a rule protects the repo or saves real work (git writes, write zones, test budget, flow order), it belongs in `guard.js` or a tool, not only in a prompt.
 2. **Fewer tokens.** Agents get briefs, not history; tools print counts and `path:line`, never raw logs; prefer a deterministic tool over asking a model.
-3. **Do just enough.** No tests for unchanged code, no agent that is not needed for the task's `change`/`surface`.
-4. **Never surprise the user.** The installer merges and backs up; hooks fail open; the developer owns commits.
+3. **Do just enough.** No tests for unchanged code, no agent that is not needed for the task's type/`surface`.
+4. **Never surprise the user.** The installer merges and backs up; hooks fail open; the developer approves every large commit and owns every push.
 
 ## Conventions
 
@@ -36,7 +37,7 @@ harness/                   code-driven orchestrator (separate package, ESM)
 - **Cross-platform**: Windows (cmd, PowerShell, Git Bash), macOS and Linux. Use `path`, normalize `\` to `/` for comparisons, case-insensitive paths on Windows, `windowsHide: true` when spawning.
 - **Hooks fail open**: any internal error → exit 0. Block with exit 2 and one clear message on stderr that tells the agent what to do next. Keep them fast (they run on every tool call).
 - **Tools**: a header comment that doubles as `--help`; short one-line output; exit codes `0` ok, `1` findings/over limit, `2` error.
-- **Placeholders** in `payload/*.md`: `{{CLAUDE_HOME}}` (never write `~/.claude` literally) and `{{TECH_LEADER_CORE}}`. The installer resolves them.
+- **Placeholders** in `payload/*.md`: `{{CLAUDE_HOME}}` (never write `~/.claude` literally) and `{{TECH_LEADER_CORE}}`, `{{MODEL_SONNET}}`… The installer resolves them.
 - **Languages**: agent prompts in English; Tech Leader rules, plan fields and user-facing tool messages in Rioplatense Spanish; docs in both languages.
 - **Agent output formats** are a contract with the Tech Leader: change them in both places at once.
 - Agent prompts keep the "Caveman Ultra" style, with safety and gating lines written out in full.
@@ -96,6 +97,6 @@ Renamed or removed agents are cleaned up automatically on reinstall (with backup
 
 - Branch from `main`; one topic per pull request.
 - Commit messages in [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
-- **Commits are made by a human**, also when you use the crew itself to work on this repo: review the diff, then commit.
+- Title and body follow the [Git policy](git-policy.md#commit-messages-conventional-commits-100); check one with `node payload/tools/commit.js --lint "<title>"`.
 - Before opening the PR: `npm test` passes, `node install.js --dry-run` runs clean, both languages of the docs are updated, and the README tables match the payload.
 - Describe in the PR what changes for an existing installation (files replaced, settings touched, new required keys).

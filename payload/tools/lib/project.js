@@ -7,7 +7,8 @@
  *   2. líneas `clave: valor` del CLAUDE.md del proyecto (o .claude/CLAUDE.md), fuera de comentarios HTML
  *   3. .gdc/config.json  (mismas claves; los globs como array)
  *
- * Claves: commit_policy, a11y, design_tokens, ui_globs, unit_test_globs, e2e_globs, doc_globs,
+ * Claves: commit_policy, agent_name, agent_email, commit_lint, review_max_lines, review_max_files,
+ *         review_globs, model_max, effort_max, a11y, design_tokens, ui_globs, unit_test_globs, e2e_globs, doc_globs,
  *         test_budget_per_symbol, test_budget_max, e2e_budget_max y todos los *_cmd.
  */
 const fs = require('fs');
@@ -15,7 +16,14 @@ const path = require('path');
 const { spawnSync } = require('child_process');
 
 const DEFAULTS = {
-  commit_policy: 'human-only', // human-only | agent-as-dev
+  commit_policy: 'gated', // gated | human-only
+  agent_name: 'Claude (gated-dev-crew)', // autor de los commits chicos
+  agent_email: 'noreply@anthropic.com', // GitHub lo muestra como colaborador "claude"
+  commit_lint: 'agents', // agents | all (el git hook también valida los mensajes del humano)
+  review_max_lines: 150, // más que esto (sin tests) → review del humano
+  review_max_files: 8,
+  model_max: 'opus', // techo sin autorización del humano
+  effort_max: 'xhigh',
   a11y: 'none', // none | WCAG2.2-A | WCAG2.2-AA | WCAG2.2-AAA
   design_tokens: '',
   test_budget_per_symbol: 3,
@@ -30,6 +38,13 @@ const DEFAULTS = {
     '**/*_test.*', '**/*.test.*', '**/*.spec.*', '**/test_*.py', '**/tests/**', '**/test/**',
     '**/__tests__/**', '**/Tests/**', '**/*Tests/**', '**/*.Tests/**',
   ],
+  review_globs: [
+    '**/package.json', '**/package-lock.json', '**/pnpm-lock.yaml', '**/yarn.lock', '**/requirements*.txt', '**/pyproject.toml',
+    '**/poetry.lock', '**/*.csproj', '**/Directory.Packages.props', '**/pubspec.yaml', '**/pubspec.lock', '**/platformio.ini',
+    '**/go.mod', '**/Cargo.toml', '**/Packages/manifest.json', '.github/**', '**/.gitlab-ci.yml', '**/Dockerfile*',
+    '**/docker-compose*', '**/*.tf', '**/migrations/**', '**/*.sql', '**/*.rules', '**/auth/**', '**/security/**', '**/crypto/**',
+    '**/CLAUDE.md', '.claude/**', '.gdc/**',
+  ],
   doc_globs: ['README*', '**/README*', 'docs/**', 'CHANGELOG*', '**/CHANGELOG*', '**/*.md'],
   ui_globs: [
     '**/*.css', '**/*.scss', '**/*.sass', '**/*.less', '**/*.styl',
@@ -39,9 +54,9 @@ const DEFAULTS = {
     '**/theme/**', '**/themes/**', '**/styles/**', '**/tokens/**', '**/design-tokens*',
   ],
 };
-const LIST_KEYS = ['e2e_globs', 'unit_test_globs', 'doc_globs', 'ui_globs'];
-const NUM_KEYS = ['test_budget_per_symbol', 'test_budget_max', 'e2e_budget_max'];
-const STR_KEYS = ['commit_policy', 'a11y', 'design_tokens'];
+const LIST_KEYS = ['review_globs', 'e2e_globs', 'unit_test_globs', 'doc_globs', 'ui_globs'];
+const NUM_KEYS = ['test_budget_per_symbol', 'test_budget_max', 'e2e_budget_max', 'review_max_lines', 'review_max_files'];
+const STR_KEYS = ['commit_policy', 'agent_name', 'agent_email', 'commit_lint', 'model_max', 'effort_max', 'a11y', 'design_tokens'];
 
 function git(cwd, args) {
   const r = spawnSync('git', ['-c', 'core.quotepath=off'].concat(args), {
@@ -101,7 +116,9 @@ function loadConfig(root) {
       else if (/_cmd$/.test(k)) cfg[k] = String(v).trim();
     }
   }
-  cfg.commit_policy = /^agent-as-dev$/i.test(cfg.commit_policy) ? 'agent-as-dev' : 'human-only';
+  // agent-as-dev (nombre viejo) = gated. Un valor desconocido cae en lo más restrictivo.
+  cfg.commit_policy = /^(gated|agent-as-dev)$/i.test(cfg.commit_policy) ? 'gated' : 'human-only';
+  for (const k of ['agent_name', 'agent_email']) cfg[k] = cfg[k].replace(/[<>\r\n]/g, '').trim() || DEFAULTS[k];
   cfg.declared = 'commit_policy' in md || 'commit_policy' in js;
   return cfg;
 }

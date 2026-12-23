@@ -5,7 +5,7 @@
 Owns UI quality: consistency with the design system, usability, and accessibility for people with visual, motor, auditory, cognitive, vestibular and photosensitive disabilities, following WCAG 2.2.
 
 - **Input**: `task_id`, `mode`, `goal`, `platform` (`web`, `flutter`, `maui`, `wpf`, `unity`, `other`), `a11y` (`none`, `WCAG2.2-A`, `WCAG2.2-AA`, `WCAG2.2-AAA`), optional `design_tokens`, `a11y_cmd`; `changed` for review/apply; `findings` for apply.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.5 / medium (Opus / high for complex `propose`), max 20 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Opus / high for complex `propose`), max 20 turns.
 
 ## Modes
 

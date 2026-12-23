@@ -6,7 +6,7 @@ Implements exactly one task: the smallest edit that satisfies `acceptance`.
 
 - **Runs**: step b of every task.
 - **Input**: `task_id`, `goal`, `files`, `acceptance`, `constraints`, optional `ui_spec` (from `ui-designer propose`), `build_cmd`, `fmt_cmd`, `lint_cmd`.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.5 / medium (Opus / high for hard tasks), max 15 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Opus / high for hard tasks), max 15 turns.
 
 ## Workflow
 

@@ -22,7 +22,8 @@ Cómo ajustar límites, comandos, permisos, modelos e instrucciones, de forma gl
 | Comandos de build, test, lint, SAST, SCA, secretos, e2e, cobertura | — | `CLAUDE.md` del proyecto |
 | Claves del proyecto (`a11y`, `commit_policy`, topes de tests, globs…) | — | `CLAUDE.md` del proyecto o `.gdc/config.json` |
 | Comandos que los agentes corren sin pedir permiso | `permissions.allow` en `~/.claude/settings.json` | `permissions.allow` en `.claude/settings.json` o `.claude/settings.local.json` |
-| Modelo, esfuerzo o instrucciones de un agente | `payload/agents/<agente>.md` + reinstalar | Copia del agente en `.claude/agents/` |
+| Esfuerzo o instrucciones de un agente | `payload/agents/<agente>.md` + reinstalar | Copia del agente en `.claude/agents/` |
+| Versiones de los modelos | `payload/models.json` + reinstalar | `model:` en esa copia |
 | Reglas generales (ahorro de tokens, sesiones, git) | `payload/CLAUDE.md` + reinstalar | `CLAUDE.md` del proyecto |
 
 ### Los tres archivos de settings
@@ -128,7 +129,12 @@ Reglas:
 | `platform` | — | `web`, `flutter`, `maui`, `wpf`, `unity`, `other`: qué checklist usa `ui-designer` |
 | `a11y` | `none` | `WCAG2.2-A`, `WCAG2.2-AA`, `WCAG2.2-AAA`. Con `none` no hay review de accesibilidad ni escaneo axe |
 | `design_tokens` | — | Archivo o carpeta de tokens del design system (lo lee y puede editar `ui-designer`) |
-| `commit_policy` | `human-only` | `agent-as-dev` deja commitear al orquestador ([Política de git](git-policy.md)) |
+| `commit_policy` | `gated` | `gated`: los commits chicos los hace el agente; los grandes piden tu OK y llevan tu nombre. `human-only`: los agentes solo sugieren ([Política de git](git-policy.md)) |
+| `agent_name`, `agent_email` | `Claude (gated-dev-crew)`, `noreply@anthropic.com` | Autor de los commits chicos |
+| `review_max_lines`, `review_max_files` | `150`, `8` | Por encima, el commit necesita tu review (las líneas de tests no cuentan) |
+| `review_globs` | ver `project.js` | Archivos críticos: cualquier cambio necesita tu review |
+| `commit_lint` | `agents` | `all`: el git hook también valida los mensajes que escribís vos |
+| `model_max`, `effort_max` | `opus`, `xhigh` | Techo de un subagente sin tu autorización |
 | `test_budget_per_symbol` | `3` | Tests unitarios nuevos por función/método nuevo o modificado |
 | `test_budget_max` | `10` | Tope de tests unitarios nuevos por task |
 | `e2e_budget_max` | `8` | Tope de tests e2e/API nuevos por task |
@@ -177,22 +183,39 @@ Las listas `allow` de distintos archivos se suman. Permitir acá un comando git 
 Cada agente fija su modelo y su esfuerzo en el encabezado:
 
 ```yaml
-model: claude-sonnet-5-5
+model: {{MODEL_SONNET}}   # payload/models.json
 effort: medium
 ```
 
 | Agente | Modelo | Effort | Override del Tech Leader por llamada |
 |---|---|---|---|
-| `tech-leader` / `/pipeline` | `claude-sonnet-5-5` | medium | — |
-| `dev-coder` | `claude-sonnet-5-5` | medium | task difícil → `opus` + `high` |
-| `unit-tester` | `claude-sonnet-5-5` | medium | modo `run` → `haiku` + `low` |
-| `qa` | `claude-sonnet-5-5` | medium | modo `run` → `haiku` + `low` |
-| `ui-designer` | `claude-sonnet-5-5` | medium | `propose` de pantalla compleja → `opus` + `high` |
-| `debugger` | `claude-sonnet-5-5` | high | task difícil → `opus` + `high` |
+| `tech-leader` / `/pipeline` | `claude-sonnet-5-6` | medium | — |
+| `dev-coder` | `claude-sonnet-5-6` | medium | según el `level` del task |
+| `unit-tester` | `claude-sonnet-5-6` | medium | modo `run` → `haiku` + `low` |
+| `qa` | `claude-sonnet-5-6` | medium | modo `run` → `haiku` + `low` |
+| `ui-designer` | `claude-sonnet-5-6` | medium | según `level` (`propose` complejo → `hard`) |
+| `debugger` | `claude-sonnet-5-6` | high | según `level`; el segundo ciclo sube un nivel |
 | `sec-review` | `claude-haiku-5-5` | low | task sensible → `sonnet` + `medium` |
 | `documenter` | `claude-haiku-5-5` | low | — |
 
-`model` acepta un ID completo (recomendado: no cambia solo cuando sale una versión nueva), un alias (`sonnet`, `opus`, `haiku`) o `inherit`. `effort`: `low`, `medium`, `high`, `xhigh`, `max`. Los overrides por llamada solo aceptan alias; están en `payload/shared/tech-leader-core.md`, regla 9.
+### Versiones de los modelos
+
+`payload/models.json` es el único lugar con números de versión. Los agentes usan `{{MODEL_SONNET}}` y similares, que resuelve el instalador; el harness lee el mismo archivo. Cuando salga un modelo nuevo: cambiá el ID ahí y corré `node install.js`.
+
+`claude-opus-5-6` y `claude-sonnet-5-6` necesitan Claude Code 2.1.354 o superior (te lo dice `node install.js --check`).
+
+### Potencia por task
+
+El Tech Leader pone un `level` a cada task y pasa `model` + `effort` en cada llamada. El hook le informa al agente con qué potencia corre.
+
+| Level | Modelo / effort | Quién decide |
+|---|---|---|
+| `low` (y todo modo `run`) | `haiku` / `low` | Tech Leader |
+| `std` | los del agente | Tech Leader |
+| `hard` | `opus` / `high` | Tech Leader, o el agente lo pide con `REQUEST: power` (una vez por task) |
+| `max` | `fable` / `max` | Solo vos: `autorizo dev-coder fable max T-003` |
+
+El hook bloquea un brief `hard` lanzado con menos potencia, y todo lo que pase `model_max`/`effort_max` sin tu autorización. El `model` por llamada solo acepta alias; el `effort` por llamada necesita Claude Code 2.1.292 o superior. Si está definida `CLAUDE_CODE_EFFORT_LEVEL`, pisa a los dos.
 
 **Global**: editá `payload/agents/<agente>.md` y corré `node install.js`.
 
@@ -225,7 +248,7 @@ En `~/.claude/CLAUDE.md` el instalador escribe entre `<!-- gated-dev-crew:start 
 |---|---|
 | Qué archivos de settings cargó Claude Code | `/status` dentro de Claude Code, "Setting sources" |
 | Errores en un settings | `claude doctor` |
-| Rutas portables | `node install.js --dry-run` debe decir `Rutas: $HOME/.claude (portable)` |
+| La instalación, incluido que los hooks corran de verdad | `node install.js --check` |
 | Herramientas de análisis instaladas | `node ~/.claude/tools/ensure-tools.js --check` |
 | Git hooks y política del proyecto | `node ~/.claude/tools/git-hooks.js status` |
 | Qué cambió y si hacen falta tests | `node ~/.claude/tools/change-detect.js` |

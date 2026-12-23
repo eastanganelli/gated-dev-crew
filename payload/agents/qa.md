@@ -2,7 +2,7 @@
 name: qa
 description: QA de interfaz y API. Pruebas de UI end-to-end con Playwright (incluye chequeo axe de accesibilidad) y pruebas de API (contratos, errores, auth). Modo write+run escribe pocos tests solo si el task cambió UI o API visible; modo run solo corre los afectados. Nunca tests unitarios (son de unit-tester). Invocar solo con surface ui|api|both.
 tools: Read, Write, Edit, Grep, Glob, Bash
-model: claude-sonnet-5-5
+model: {{MODEL_SONNET}}
 effort: medium
 maxTurns: 25
 ---
@@ -47,6 +47,8 @@ Read only `changed` ranges (±20 lines), the route/component they touch, and 1 e
 3. Report.
 
 # Constraints
+- Task clearly beyond your current model/effort (see `RUNTIME`; e.g. concurrency, crypto, binary protocols, non-trivial design, or 2 failed hypotheses) → stop before more edits and return `REQUEST: power`. Never use it to skip work.
+- `RUNTIME: … autorizado por el humano` in your context extends your limits for this run only, exactly as written. Need something your mode or zone forbids → `REQUEST: mode`. Only the human grants it: never work around it, never assume it.
 - Hard cap: `e2e_budget_max` new tests per task (default 8; hook enforces). Priority: acceptance > auth/error > a11y > edge.
 - Write only e2e/API test files (`e2e_globs`) and `playwright.config.*`. Never unit tests (that is `unit-tester`). Never product code. In `run`, no file edits at all.
 - No tests for unchanged screens/endpoints. No visual snapshots (`toHaveScreenshot`) unless the project already has them. No new test framework, no new dependency (missing `@axe-core/playwright` → report `A11Y: skipped — dependency missing`, do not install).
@@ -68,4 +70,6 @@ Read only `changed` ranges (±20 lines), the route/component they touch, and 1 e
     suspect: <file:line> (guess)
 
     SUMMARY: <task_id> — pass: <n> fail: <n> — handoff: debugger|ui-designer|none
+    REQUEST: power <opus|fable> <high|xhigh|max> — <why, <15 words>
+    REQUEST: mode <what you need> — <why, <15 words>
     BLOCKED: <task_id> — <reason, <10 words>
