@@ -5,41 +5,49 @@
  *   guard.js loop         PreToolUse Bash|Grep|Glob|Read: bloquea la misma llamada repetida
  *                         sin que haya cambiado ningún archivo entre medio. En los subagentes
  *                         del equipo, además bloquea descargas e instalaciones globales de
- *                         herramientas: tienen que pasar por ~/.claude/tools/ensure-tools.js.
+ *                         herramientas (tienen que pasar por ~/.claude/tools/ensure-tools.js) y todo lo que
+ *                         publica o despliega.
  *                         Git: en subagentes del equipo y en proyectos con .gdc/ o commit_policy,
  *                         aplica tools/lib/git-policy.js (commits solo por tools/commit.js; push, el humano).
  *   guard.js user-prompt  UserPromptSubmit: registra lo que el humano autoriza en el chat. El modelo no
- *                         puede escribirlo por él. "aprobar T-001" (commit con su identidad) y
+ *                         puede escribirlo por él. "aprobar T-001" (commit con su identidad),
+ *                         "aprobar comandos" (los del proyecto, propuestos por init.js) y
  *                         "autorizo <agente> <modo|modelo|zona> [T-001]" (vale solo en esta sesión).
  *   guard.js reset        PostToolUse Edit|Write: borra los contadores de repetición.
- *   guard.js spawn-pre    PreToolUse Agent: bloquea si (activos + reservados) >= MAX_PARALLEL;
+ *   guard.js spawn-pre    PreToolUse Agent: bloquea si (activos + reservados) >= el máximo;
  *                         si no, reserva un cupo por PENDING_TTL segundos. Gates de flujo:
  *                         unit-tester en write+run sin símbolos nuevos/modificados (change-detect)
  *                         → bloquea; qa sin surface ui|api|both → bloquea; ui-designer sin mode.
+ *                         dev-coder y devops: solo si el humano ya contó qué es el proyecto.
+ *                         Equipo: quién puede trabajar a la vez que quién (teamGate).
  *                         Potencia: model/effort tienen que alcanzar el level del brief y no pasar
  *                         model_max/effort_max. Una autorización del humano levanta cada límite.
  *   guard.js spawn-start  SubagentStart: convierte la reserva en cupo activo (por agent_id) y le
  *                         informa al agente modelo, effort, modo y autorizaciones de esta corrida.
- *   guard.js spawn-done   SubagentStop: libera el cupo de ese agent_id y anota el transcript del
+ *   guard.js spawn-done   SubagentStop: registra el veredicto de code-reviewer; libera el cupo de ese agent_id y anota el transcript del
  *                         subagente en ~/.claude/tools/usage-log.jsonl (lo lee usage-report.js).
  *
  * Un Agent rechazado o que no arranca nunca dispara SubagentStart: su reserva vence
- * sola en PENDING_TTL y no deja el cupo tomado 15 minutos.
+ * sola en PENDING_TTL y no deja el cupo tomado media hora.
  *
  *   guard.js write-guard  PreToolUse Edit|Write|NotebookEdit: el tech-leader (claude --agent) solo
  *                         puede escribir .gdc/plan.json. Nunca código, tests ni docs.
  *                         Subagentes: cada rol escribe solo en su zona (unit-tester → tests unitarios,
  *                         qa → e2e/API, ui-designer en modo apply → UI; dev-coder y debugger nunca tests
- *                         ni docs) y unit-tester/qa tienen tope de casos de test nuevos por task.
+ *                         ni docs; devops → pipelines y contenedores) y unit-tester/qa tienen tope de casos de test nuevos por task. Con varios tasks
+ *                         a la vez, cada archivo es de un solo task (fileOwner).
  *   guard.js plan-hint    SessionStart: borra las autorizaciones y, si hay .gdc/plan.json, se lo
  *                         indica a Claude (sirve tras /clear o en un chat nuevo para "continuar").
  *   guard.js ctx          PostToolUse Agent: en el hilo principal, mide el contexto acumulado y,
  *                         pasado el límite, le pide al Tech Leader cerrar la fase.
  *
+ * Reglas por agente (lib/rules.js): .gdc/config.json del proyecto pisa ~/.claude/gdc.json, y ese, lo de acá. Un hook
+ * propio (.gdc/hook.js) corre primero. Lo que afloja desde el proyecto vale recién con "aprobar reglas".
+ *
  * Variables de entorno (opcionales):
  *   GUARD_MAX_REPEAT (3)    bloquea al llegar a la N-ésima llamada idéntica
- *   GUARD_MAX_PARALLEL (2)  subagentes simultáneos permitidos
- *   GUARD_TTL (900)         segundos tras los que un cupo activo se considera abandonado
+ *   GUARD_MAX_PARALLEL      subagentes simultáneos permitidos (si el proyecto no fija parallel_max; default 3)
+ *   GUARD_TTL (1800)        segundos tras los que un cupo activo se considera abandonado
  *   GUARD_PENDING_TTL (60)  segundos que dura una reserva sin SubagentStart
  *   GUARD_CTX_LIMIT (80000) tokens de contexto del hilo principal a partir de los que avisa
  *   GUARD_PHASE_AGENTS (15) subagentes en una conversación a partir de los que avisa
@@ -58,8 +66,7 @@ const num = (v, d) => {
   return Number.isFinite(n) && n > 0 ? n : d;
 };
 const MAX_REPEAT = num(process.env.GUARD_MAX_REPEAT, 3);
-const MAX_PARALLEL = num(process.env.GUARD_MAX_PARALLEL, 2);
-const TTL_MS = num(process.env.GUARD_TTL, 900) * 1000;
+const TTL_MS = num(process.env.GUARD_TTL, 1800) * 1000;
 const PENDING_MS = num(process.env.GUARD_PENDING_TTL, 60) * 1000;
 const CTX_LIMIT = num(process.env.GUARD_CTX_LIMIT, 80000);
 const PHASE_AGENTS = num(process.env.GUARD_PHASE_AGENTS, 15);
@@ -127,11 +134,11 @@ function loadSpawns(file, now) {
   const active = {};
   for (const [k, v] of Object.entries(st.active || {})) if (now - ts(v) < TTL_MS) active[k] = v;
   const pending = (Array.isArray(st.pending) ? st.pending : []).filter((v) => now - ts(v) < PENDING_MS);
-  return { active, pending };
+  return { active, pending, briefs: st.briefs || {} };
 }
 
 // Subagentes del equipo: no pueden bajar ni instalar herramientas por su cuenta.
-const CREW = new Set(['tech-leader', 'dev-coder', 'unit-tester', 'qa', 'ui-designer', 'debugger', 'sec-review', 'documenter']);
+const CREW = new Set(['tech-leader', 'dev-coder', 'unit-tester', 'qa', 'ui-designer', 'debugger', 'code-reviewer', 'documenter', 'devops']);
 
 // Librerías de tools/ (instaladas junto al hook). Si faltan, los controles nuevos fallan en abierto.
 const LIB = path.join(__dirname, '..', 'tools', 'lib');
@@ -155,6 +162,19 @@ const INSTALL_RE = new RegExp(
     '\\b(go|cargo)\\s+install\\b',
     '\\bdotnet\\s+tool\\s+(install|update)\\s+(-g|--global)\\b',
   ].join('|'),
+  'i'
+);
+
+// Publicar, desplegar o tocar la nube: siempre el humano. Escribir el paso en un pipeline sí se puede.
+const PUBLISH_RE = new RegExp(
+  [
+    '(docker|podman|buildah|skopeo)\\s+(image\\s+|manifest\\s+|compose\\s+)?(push|login)', 'docker\\s+(buildx\\s+)?build\\b[^;&|]*\\s--push', 'skopeo\\s+copy',
+    '(npm|pnpm|yarn|bun|cargo|poetry|uv|dart\\s+pub|flutter\\s+pub|mix\\s+hex)\\s+publish', 'yarn\\s+npm\\s+publish', 'twine\\s+upload', 'gem\\s+push', '(\\./)?(mvnw?|gradlew?)\\s[^;&|]*(deploy|publish(?!ToMavenLocal)\\w*)', '(dotnet\\s+)?nuget\\s+push', '(npm|pnpm|cargo|gem)\\s+(login|adduser|signin)',
+    'kubectl\\s+(apply|create|delete|replace|patch|edit|scale|rollout|set|exec|cp|drain)', 'helm\\s+(install|upgrade|uninstall|rollback|push)', '(terraform|tofu)\\s+(apply|destroy|import|state|taint)', 'pulumi\\s+(up|destroy|import)', 'cdk\\s+(deploy|destroy)',
+    'gh\\s+(secret|variable|workflow\\s+(run|enable|disable)|run\\s+(rerun|cancel|delete)|environment)', 'glab\\s+(variable|ci\\s+(run|trigger|retry|cancel)|release)', 'az\\s[^;&|]*\\s(create|delete|update|set|deploy|run|start|up|login|add|import)',
+    'aws\\s[^;&|]*\\s(create|delete|put|update|deploy|run|start|sync|cp|rm|terminate)[\\w-]*', 'gcloud\\s[^;&|]*\\s(create|delete|update|deploy|submit|add-iam-policy-binding)',
+    '(firebase|vercel|netlify|fly|flyctl|wrangler|serverless|sls|eb|heroku)\\s+(deploy|publish|secrets?|login|up)', 'vercel\\s+--prod', 'fastlane',
+  ].map((x) => '(?:^|[;&|(\\n]\\s*|\\b(?:sudo|npx|bunx|exec|env|xargs|time)\\s+(?:-\\S+\\s+)*)' + x + '\\b').join('|'),
   'i'
 );
 
@@ -183,7 +203,7 @@ function contextTokens(transcript) {
 }
 
 // Registro mínimo para medir tokens por agente (usage-report.js). Nunca bloquea.
-function logUsage(p) {
+function logUsage(p, rec) {
   try {
     const dir = path.join(__dirname, '..', 'tools');
     fs.mkdirSync(dir, { recursive: true });
@@ -196,6 +216,8 @@ function logUsage(p) {
       session_id: p.session_id || '',
       agent_type: p.agent_type || '',
       agent_id: p.agent_id || '',
+      task: (rec && !rec.guess && rec.task) || '',
+      started: rec && rec.ts ? new Date(rec.ts).toISOString() : '',
       agent_transcript_path: p.agent_transcript_path || '',
       transcript_path: p.transcript_path || '',
       cwd: p.cwd || '',
@@ -258,6 +280,25 @@ function projectCtx(p) {
   return { P, root, cfg: P.loadConfig(root) };
 }
 
+// Reglas por agente: las del proyecto pisan las globales (lib/rules.js). null si falta la lib.
+function rulesOf(p) {
+  const R = lib('rules');
+  const ctx = R && projectCtx(p);
+  return ctx && { R, ctx, r: R.load(ctx.root) };
+}
+function hasHook(cwd) {
+  for (let d = path.resolve(cwd || process.cwd()); ; d = path.dirname(d)) {
+    if (fs.existsSync(path.join(d, '.gdc', 'hook.js'))) return true;
+    if (path.dirname(d) === d) return false;
+  }
+}
+// Hook propio del proyecto: corre antes que los controles globales. Devuelve true si permitió la llamada.
+function localHook(p, x) {
+  const d = x && x.R.runHook(x.r, p);
+  if (d && !d.ok) block('BLOQUEADO (proyecto): ' + d.why);
+  return !!(d && d.ok);
+}
+
 // Fuera del hilo principal (subagentes) no aplica.
 const isMainThread = (p) => !p.agent_id;
 
@@ -270,9 +311,9 @@ function block(msg) {
 const TOOLS_DIR = path.join(__dirname, '..', 'tools');
 const TOOLS_REF = TOOLS_DIR.replace(/\\/g, '/');
 // Quitar la marca de agente, fabricar un pase o una aprobación. Buscar esos nombres (grep) sí se puede.
-const PROTECTED_RE = /GDC_(AGENT|COMMIT|HARNESS)\s*=|(\bunset|\s-u|--unset|Remove-Item)\b[^;&|\n]*GDC_|\benv\s+(-i|-|--ignore-environment)\s[^;&|\n]*commit\.js|gdc-(approvals|commit)\.json|claude-guard[\\/]/;
+const PROTECTED_RE = /GDC_(AGENT|COMMIT)\s*=|(\bunset|\s-u|--unset|Remove-Item)\b[^;&|\n]*GDC_|\benv\s+(-i|-|--ignore-environment)\s[^;&|\n]*commit\.js|gdc-(approvals|commit|verify|trust)\.json|\.gdc[\\/]setup\.json|(>|\btee\b|\bsed\s+(-\S+\s+)*-i|\b(rm|mv|cp|ln|truncate|dd|install|perl|python3?|ruby|node\s+-[ep]|Set-Content|Out-File|Remove-Item|Move-Item|Copy-Item|Add-Content)\b)[^;&|\n]*(\.gdc[\\/](config\.json|hook\.js)|[\\/]gdc\.json)|claude-guard[\\/]/;
 
-// node <carpeta de tools instalada>/plan.js|commit.js …
+// node <carpeta de tools instalada>/plan.js|commit.js|verify.js|sec-scan.js|init.js|pipeline.js …
 function ownTool(seg) {
   if (!/^node(\.exe)?$/i.test(String(seg[0]).split(/[\\/]/).pop())) return false;
   const f = String(seg[1] || '')
@@ -283,7 +324,7 @@ function ownTool(seg) {
     try { x = fs.realpathSync(x); } catch (e) { x = path.resolve(x); }
     return process.platform === 'win32' ? x.toLowerCase() : x;
   };
-  return ['plan.js', 'commit.js'].some((n) => real(f) === real(path.join(TOOLS_DIR, n)));
+  return ['plan.js', 'commit.js', 'verify.js', 'sec-scan.js', 'init.js', 'pipeline.js', 'rules.js'].some((n) => real(f) === real(path.join(TOOLS_DIR, n)));
 }
 function gitGuard(p) {
   const G = lib('git-policy');
@@ -292,8 +333,8 @@ function gitGuard(p) {
   const crewAgent = CREW.has(String(p.agent_type || ''));
   if (!crewAgent && !ctx.P.isCrewProject(ctx.root, ctx.cfg)) return; // sesión normal en otro proyecto
   const cmd = String((p.tool_input || {}).command || '');
-  if (PROTECTED_RE.test(cmd)) block('BLOQUEADO: las marcas y autorizaciones del equipo (GDC_AGENT, .git/gdc-*.json, claude-guard) solo las maneja el humano.');
-  if (!isMainThread(p) && /\btools[\\/]+(commit|plan)\.js\b/.test(cmd)) block('BLOQUEADO: plan.js y commit.js son del orquestador; reportar y terminar.');
+  if (PROTECTED_RE.test(cmd)) block('BLOQUEADO: las marcas y autorizaciones del equipo (GDC_AGENT, gdc-*.json, claude-guard) y las reglas (.gdc/config.json, .gdc/hook.js, gdc.json) solo las maneja el humano. Reglas: tools/rules.js.');
+  if (!isMainThread(p) && /\btools[\\/]+(commit|plan|verify|init|rules)\.js\b/.test(cmd)) block('BLOQUEADO: plan.js, verify.js, init.js, rules.js y commit.js son del orquestador; reportar y terminar.');
   if (String(p.agent_type || '') === 'tech-leader' && isMainThread(p)) {
     const { segments, subs } = G.tokenize(cmd);
     const prog = (seg) => {
@@ -303,7 +344,7 @@ function gitGuard(p) {
     };
     const okProg = ['git', 'cd', 'head', 'tail', 'grep', 'wc', 'cat'];
     if (subs.length || segments.some((x) => !okProg.includes(prog(x)) && !ownTool(x))) {
-      block('BLOQUEADO: el tech-leader solo usa Bash para git de lectura, tools/plan.js y tools/commit.js (sin $() ni backticks). Builds, tests y demás se delegan.');
+      block('BLOQUEADO: el tech-leader solo usa Bash para git de lectura, tools/plan.js, tools/verify.js (build y tests), tools/sec-scan.js, tools/init.js, tools/pipeline.js, tools/rules.js y tools/commit.js (sin $() ni backticks). Lo demás se delega.');
     }
   }
   const r = G.check(cmd, {});
@@ -315,7 +356,7 @@ function gitGuard(p) {
 // ------------------------------------------------------------------ flujo (spawn-pre)
 // Potencia mínima según level del brief. Sin level (o low/std) alcanza con el modelo del agente.
 const LEVEL_MIN = { hard: ['opus', 'high'], max: ['fable', 'max'] };
-const WORKERS = new Set(['dev-coder', 'debugger', 'unit-tester', 'qa', 'ui-designer', 'sec-review']);
+const WORKERS = new Set(['dev-coder', 'debugger', 'unit-tester', 'qa', 'ui-designer', 'code-reviewer', 'devops']);
 
 function powerGate(p, info, level) {
   const ti = p.tool_input || {};
@@ -340,16 +381,69 @@ function powerGate(p, info, level) {
   }
 }
 
+// ------------------------------------------------------------------ equipo
+// Los agentes comparten la carpeta. Reglas para que trabajen a la vez sin pisarse ni dar fallas falsas:
+//   code (dev-coder, devops, ui-designer apply, documenter)  varios a la vez, de tasks sin archivos en común
+//   test (unit-tester, qa)      varios a la vez, pero no mientras alguien escribe código; qa de a uno (puerto)
+//   solo (debugger)             edita y corre tests: ni con code ni con test
+//   read (code-reviewer, ui-designer propose|review)  con cualquiera
+// Y nunca dos agentes sobre el mismo task, salvo que los dos lean.
+const teamKind = (v) => (v.type === 'debugger' ? 'solo'
+  : v.type === 'unit-tester' || v.type === 'qa' ? 'test'
+    : v.type === 'code-reviewer' || (v.type === 'ui-designer' && v.mode !== 'apply') ? 'read' : 'code');
+const who = (v) => v.type + (v.task ? ' ' + v.task : '');
+const working = (p, except) => {
+  const st = loadSpawns(statePath(p.session_id, 'spawns.json'), Date.now());
+  if (except) delete st.active[except];
+  return Object.values(st.active).concat(st.pending).filter((v) => v && typeof v === 'object' && v.type);
+};
+
+function teamGate(p, info, changed) {
+  const wait = (why) => block('BLOQUEADO (equipo): ' + why + '. No es un error ni cuenta como reintento: lanzar otra cosa que esté lista, o esperar el aviso y relanzar.');
+  const kind = teamKind(info);
+  for (const o of working(p)) {
+    const ok = teamKind(o);
+    if (kind === 'read' && ok === 'read') continue;
+    if (info.task && info.task === o.task) wait(who(o) + ' sigue trabajando en ese task');
+    if (kind === 'read' && !info.task && info.type === 'code-reviewer') wait('la revisión de cierre necesita que terminen todos (' + who(o) + ')');
+    if (kind === 'read' || ok === 'read') continue;
+    if (kind === 'solo' || ok === 'solo') wait('debugger edita y corre tests, va solo; está trabajando ' + who(o));
+    if (kind !== ok) wait((kind === 'test' ? 'los tests se escriben cuando nadie está cambiando código' : 'hay tests corriendo sobre el código actual') + '; está trabajando ' + who(o));
+    if (info.type === 'qa' && o.type === 'qa') wait('dos qa a la vez chocan en el puerto de la app');
+  }
+  const op = /^(dev-coder|devops)$/.test(info.type) && info.task && openPlan(p.cwd);
+  const t = op && op.L.find(op.plan, info.task);
+  if (!t) return;
+  const deps = op.L.pendingDeps(op.plan, t);
+  if (deps.length) wait(t.id + ' depende de ' + deps.join(', ') + ', todavía sin commit');
+  const mine = Object.assign({}, t, { files: (t.files || []).concat(changed) });
+  for (const o of op.plan.tasks) {
+    const why = o.id !== t.id && op.L.inFlight(o) && op.L.conflict(mine, o);
+    if (why) wait(t.id + ' ' + why);
+  }
+}
+
 function flowGate(p) {
   const ti = p.tool_input || {};
   const type = String(ti.subagent_type || '');
   const brief = String(ti.prompt || '');
   const info = { type };
   const P = lib('project');
+  const x = rulesOf(p);
+  localHook(p, x);
+  const o = x ? x.R.off(x.r, type) : {};
+  if (o.off) block('BLOQUEADO (flujo): ' + type + ' está apagado ' + (o.by === 'global' ? 'en tus reglas globales' : 'en este proyecto') + '. Saltear ese paso y decirlo al final. No cuenta como reintento.');
   if (!P || !CREW.has(type)) return info;
   info.mode = P.briefField(brief, 'mode').split(/\s/)[0].toLowerCase();
   info.task = (P.briefField(brief, 'task_id').match(/T-\d+/) || [''])[0];
+  // Antes de programar hay que saber qué se está construyendo, y eso solo lo sabe el humano.
+  if (/^(dev-coder|devops)$/.test(type) && openPlan(p.cwd)) {
+    const ctx = projectCtx(p);
+    const miss = ctx ? ctx.P.unknown(ctx.cfg) : [];
+    if (miss.length) block('BLOQUEADO (proyecto): falta ' + miss.join(', ') + ' en el CLAUDE.md. Preguntarle al humano, todo junto, qué tipo de proyecto es, cómo se organiza y para qué es; guardarlo con init.js --set "clave=valor" y pedirle que escriba: aprobar comandos. No cuenta como reintento.');
+  }
   powerGate(p, info, P.briefField(brief, 'level').split(/\s/)[0].toLowerCase());
+  teamGate(p, info, P.parseChangedList(brief, 'changed').map((c) => c.file));
   const mayMode = granted(p, type, info.task, (g) => g.mode === info.mode);
 
   if (type === 'unit-tester') {
@@ -368,7 +462,7 @@ function flowGate(p) {
       block(
         'BLOQUEADO (flujo): change-detect no ve funciones/métodos nuevos ni modificados en ' +
         (changed.length ? changed.map((c) => c.file).join(', ') : 'el diff') + ' (kind: ' + a.kind + '). ' +
-        'No se escriben tests nuevos: relanzar unit-tester con mode: run' + (a.kind === 'code' ? '' : ' o saltearlo (sin código)') + '. Este relanzamiento no cuenta como reintento. ' +
+        'No se escriben tests nuevos: saltear unit-tester y seguir con verify.js' + (info.task ? ' ' + info.task : '') + ', que corre los existentes. No cuenta como reintento. ' +
         'Si hay que tocar tests igual, pedir al humano que escriba: autorizo unit-tester write+run' + (info.task ? ' ' + info.task : '')
       );
     }
@@ -388,16 +482,78 @@ function flowGate(p) {
     info.budget = ctx ? ctx.cfg.e2e_budget_max : 8;
   } else if (type === 'ui-designer') {
     if (!/^(propose|review|apply)$/.test(info.mode)) block('BLOQUEADO: brief de ui-designer sin mode: propose|review|apply.');
+  } else if (type === 'code-reviewer') {
+    if (!P.briefField(brief, 'changed')) block('BLOQUEADO: brief de code-reviewer sin changed.');
+    // Se revisa código que ya compila y pasa los tests: un modelo no busca lo que encuentra un comando.
+    const V = lib('verify');
+    const op = info.task && openPlan(p.cwd);
+    const t = op && op.L.find(op.plan, info.task);
+    const ctx = t && projectCtx(p);
+    if (V && ctx && /^(none|stale)$/.test(V.state(op.root, op.plan, t, ctx.cfg, op.L.taskPaths(t)))) {
+      block('BLOQUEADO (flujo): ' + info.task + ' sin verificar. Primero verify.js ' + info.task + ' en OK. No cuenta como reintento.');
+    }
   }
   return info;
 }
 
 // ------------------------------------------------------------------ escritura de subagentes
+// Con varios agentes del mismo tipo arrancando juntos, SubagentStart no dice cuál es cuál: la primera vez
+// que hace falta se lee el brief en el transcript del agente. `guess` = todavía no se sabe con certeza.
 function activeRecord(p) {
   const file = statePath(p.session_id, 'spawns.json');
-  const st = load(file, {});
-  const v = (st.active || {})[String(p.agent_id || '')];
-  return v && typeof v === 'object' ? v : null;
+  const id = String(p.agent_id || '');
+  const v = (load(file, {}).active || {})[id];
+  if (!v || typeof v !== 'object') return null;
+  if (!v.guess) return v;
+  const task = briefTask(p);
+  if (!task) return v;
+  return withLock(file, () => {
+    const st = load(file, {});
+    const cur = (st.active || {})[id];
+    if (!cur) return v;
+    const info = (st.briefs || {})[cur.type + '|' + task] || { type: cur.type, task };
+    st.active[id] = Object.assign({}, info, { ts: cur.ts, tests: cur.tests || 0 });
+    save(file, st);
+    return st.active[id];
+  });
+}
+
+// ~/.claude/projects/<proyecto>/<sesión>/subagents/agent-<id>.jsonl; el primer mensaje es el brief.
+function briefTask(p) {
+  const main = String(p.transcript_path || '');
+  const tries = [p.agent_transcript_path, main.replace(/\.jsonl$/, '') + '/subagents/agent-' + p.agent_id + '.jsonl', /[\\/]subagents[\\/]/.test(main) ? main : ''];
+  for (const t of tries.filter(Boolean)) {
+    try {
+      const fd = fs.openSync(t.startsWith('~') ? path.join(os.homedir(), t.slice(1)) : t, 'r');
+      const buf = Buffer.alloc(64 * 1024);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      fs.closeSync(fd);
+      const m = /task_id\s*:\s*(T-\d+|CIERRE)/.exec(buf.toString('utf8', 0, n));
+      if (m) return m[1] === 'CIERRE' ? '' : m[1];
+    } catch (e) { /* probar el siguiente */ }
+  }
+  return '';
+}
+
+// Task dueño de un archivo, si no es `mine`. Dueño: el que lo tiene en files/changed o el primero que lo
+// escribió, mientras siga abierto. Devuelve '' si el archivo está libre (y lo reserva para `mine`).
+function fileOwner(p, rel, mine) {
+  const op = mine && openPlan(p.cwd);
+  if (!op) return '';
+  const busy = op.plan.tasks.filter((t) => t.id !== mine && op.L.inFlight(t));
+  const own = op.L.find(op.plan, mine);
+  if (own && op.L.claimed(own).has(rel)) return '';
+  const other = busy.find((t) => op.L.claimed(t).has(rel));
+  if (other) return other.id;
+  const file = statePath(p.session_id, 'claims.json');
+  return withLock(file, () => {
+    const st = load(file, {});
+    const key = op.plan.id + '|' + rel;
+    if (st[key] && st[key] !== mine && busy.some((t) => t.id === st[key])) return st[key];
+    st[key] = mine;
+    save(file, st);
+    return '';
+  });
 }
 
 function addTests(p, n) {
@@ -428,11 +584,27 @@ function scopedWrite(p) {
   const mode = rec.mode || '';
   const deny = (msg) => block('BLOQUEADO (' + type + '): ' + msg + ' — ' + rel);
   if (rel === '.gdc' || rel.startsWith('.gdc/')) deny('.gdc/ es del orquestador y del humano');
+  if (!rec.guess) {
+    const owner = fileOwner(p, rel, rec.task);
+    if (owner) deny('lo está usando ' + owner + '. No tocarlo: terminar lo demás y reportar "BLOCKED: file busy ' + owner + '"');
+  }
+  // Nada de Go nuevo: solo se edita en un proyecto que ya está en Go.
+  if (/(\.go|(^|\/)go\.(mod|work))$/i.test(rel) && !(ctx.P.git(ctx.root, ['ls-files', '--', '*.go', '*go.mod']) || '').trim()) deny('este equipo no usa Go. Usar el lenguaje del proyecto; para scripts, Node, Python o sh');
+  // Regla del proyecto, después global; recién después, la zona que trae el equipo.
+  const x = rulesOf(p);
+  const allowed = localHook(p, x);
+  const d = !allowed && x && x.R.path(x.r, type, rel);
+  if (d && !d.ok) deny('lo prohíbe una regla ' + (d.by === 'global' ? 'global' : 'de este proyecto') + ' (' + d.rule + ')');
+  if (allowed || d) return;
   // Zona extra autorizada por el humano en esta sesión (p. ej. "autorizo debugger tests").
   if (granted(p, type, rec.task || '', (g) => (g.zones || []).some((z) => ZONES[z].includes(kind)))) return;
 
   if (type === 'documenter') return;
-  if (type === 'sec-review') deny('no edita archivos');
+  if (type === 'code-reviewer') deny('no edita archivos');
+  if (type === 'devops') {
+    if (!ctx.P.matchAny(rel, ctx.cfg.ops_globs)) deny('solo edita pipelines, contenedores y comandos locales (ops_globs). Código: HANDOFF a dev-coder');
+    return;
+  }
   if (type === 'dev-coder' || type === 'debugger') {
     if (kind === 'unit-test' || kind === 'e2e-test') deny('nunca toca tests (son de unit-tester y qa)');
     if (kind === 'doc') deny('nunca toca docs (son de documenter)');
@@ -468,12 +640,36 @@ function scopedWrite(p) {
   }
 }
 
+// Veredicto de code-reviewer: lo registra el hook, no el orquestador. Sin la línea VERDICT lo hace seguir, una
+// sola vez. Devuelve true si no terminó.
+function reviewDone(p) {
+  try {
+    const msg = p.last_assistant_message;
+    const V = lib('verify');
+    if (typeof msg !== 'string' || !V) return false;
+    const v = V.parseVerdict(msg);
+    if (!v) {
+      if (p.stop_hook_active || /^\W*(BLOCKED|REQUEST):/m.test(msg)) return false;
+      process.stdout.write(JSON.stringify({ decision: 'block', reason: 'Missing last line. Reply with your findings and end with: VERDICT: <task_id|CIERRE> — ship|fix — errors <n> — warns <n>' }));
+      return true;
+    }
+    const op = openPlan(p.cwd);
+    const ctx = projectCtx(p);
+    const rec = activeRecord(p) || {};
+    const t = op && (rec.task ? op.L.find(op.plan, rec.task) : V.CLOSE);
+    if (!t || !ctx) return false;
+    V.record(op.root, op.plan, t, { review: { hash: V.hashOf(op.root, t, ctx.cfg), verdict: v.verdict, errors: v.errors, warns: v.warns } });
+  } catch (e) { /* falla en abierto */ }
+  return false;
+}
+
 const modes = {
   'write-guard'(p) {
     const ti = p.tool_input || {};
     const target = String(ti.file_path || ti.notebook_path || ti.path || '');
-    if (/gdc-(approvals|commit)\.json$|[\\/]claude-guard[\\/]/.test(target)) block('BLOQUEADO: las autorizaciones solo las da el humano desde el chat.');
+    if (/gdc-(approvals|commit|verify|trust)\.json$|[\\/]?\.gdc[\\/](setup|config)\.json$|[\\/]gdc\.json$|[\\/]claude-guard[\\/]/.test(target)) block('BLOQUEADO: las autorizaciones las da el humano desde el chat, y la evidencia la escribe verify.js. Reglas del proyecto: tools/rules.js.');
     if (!isMainThread(p)) return scopedWrite(p);
+    localHook(p, rulesOf(p));
     if (String(p.agent_type || '') !== 'tech-leader' || !target) return;
     const cwd = path.resolve(p.cwd || process.cwd());
     const abs = path.resolve(cwd, target);
@@ -499,6 +695,18 @@ const modes = {
     // Solo cuentan las primeras líneas del mensaje, mientras sean órdenes.
     for (const line of lines.slice(0, 10)) {
       const s = plain(line).replace(/[.!]+$/, '');
+      if (/^(?:aprobar|apruebo|approve)\s+(?:los\s+)?(?:comandos|commands)$/.test(s)) {
+        const U = lib('setup');
+        const r = ctx && U && U.apply(ctx.root);
+        out.push(r ? 'aprobado por el humano y guardado: ' + r.done.join(', ') + (r.notes.length ? '. Decirle: ' + r.notes.join(' ') : '') + '. Falta: init.js --check' : 'no hay comandos esperando aprobación (init.js)');
+        continue;
+      }
+      if (/^(?:aprobar|apruebo|approve)\s+(?:las\s+)?(?:reglas|rules)$/.test(s)) {
+        const R = ctx && lib('rules');
+        const l = R && R.trust(ctx.root);
+        out.push(l ? 'reglas de este proyecto aprobadas por el humano en esta máquina: ' + l.join(' · ') : 'no hay reglas esperando aprobación (rules.js)');
+        continue;
+      }
       const ap = /^(?:aprobar|apruebo|aprobado|approve)(?:\s+(?:el\s+)?commit)?(?:\s+(?:de\s+)?(todo|all|t-\d+(?:[\s,y]+t-\d+)*))?$/.exec(s);
       const short = lines.length === 1 && review.length === 1 && /^(si|ok|dale|acepto|yes)$/.test(s);
       if (ap && !managed) break;
@@ -537,6 +745,13 @@ const modes = {
     if (p.source !== 'compact') {
       try { fs.unlinkSync(statePath(p.session_id, 'grants.json')); } catch (e) { /* no había */ }
     }
+    const x = rulesOf(p);
+    if (x) {
+      const t = x.R.text(x.r, 'tech-leader');
+      if (t && (p.agent_type === 'tech-leader' || x.ctx.P.isCrewProject(x.ctx.root, x.ctx.cfg))) process.stdout.write('Para el Tech Leader — ' + t + '\n');
+      const w = x.R.pending(x.r);
+      if (w) process.stdout.write('REGLAS del proyecto sin aprobar, todavía no valen: ' + w + '. Decírselo al humano una vez; si las quiere, que escriba: aprobar reglas\n');
+    }
     const op = openPlan(p.cwd);
     if (!op) return;
     process.stdout.write('PLAN GDC en curso: ' + op.L.summary(op.plan) +
@@ -567,13 +782,37 @@ const modes = {
   },
 
   loop(p) {
-    if (p.tool_name === 'Bash') gitGuard(p);
+    if (p.tool_name === 'Bash') gitGuard(p); // git de escritura y autorizaciones: ninguna regla los habilita
+    // Leer y buscar no tienen reglas propias: solo se mira si hay un hook del proyecto (esto corre en cada llamada).
+    const x = p.tool_name === 'Bash' || hasHook(p.cwd) ? rulesOf(p) : null;
+    const allowed = localHook(p, x);
+    if (p.tool_name === 'Bash' && isMainThread(p) && /\btools[\\/]+verify\.js\b/.test(String((p.tool_input || {}).command || ''))) {
+      const w = working(p).filter((v) => teamKind(v) !== 'read');
+      if (w.length) block('BLOQUEADO (equipo): verify.js necesita el código quieto y está trabajando ' + w.map(who).join(', ') + '. Esperar el aviso y verificar la tanda junta.');
+    }
+    // --run prueba lo que hay en la carpeta: con otro escribiendo código, daría fallas que no son de nadie.
+    if (p.tool_name === 'Bash' && /\btools[\\/]+pipeline\.js\b.*\s--run\b|\bci[\\/](compose|services)\.yaml\b.*\s(run|up)\b/.test(String((p.tool_input || {}).command || ''))) {
+      const w = working(p, p.agent_id).filter((v) => teamKind(v) !== 'read');
+      if (w.length) block('BLOQUEADO (equipo): probar el pipeline necesita el código quieto y está trabajando ' + w.map(who).join(', ') + '. ' + (isMainThread(p) ? 'Esperar el aviso.' : 'Terminar el resto y reportar "RUN: not run — team busy"; lo corre el orquestador.'));
+    }
     if (p.tool_name === 'Bash' && CREW.has(String(p.agent_type || ''))) {
       const cmd = String((p.tool_input || {}).command || '');
-      if (INSTALL_RE.test(cmd)) {
+      const type = String(p.agent_type);
+      const parts = x ? x.R.pieces(cmd) : [];
+      const rule = (c) => (x ? x.R.command(x.r, type, c) : null);
+      const no = allowed ? null : parts.map(rule).find((d) => d && !d.ok);
+      if (no) block('BLOQUEADO: lo prohíbe una regla ' + (no.by === 'global' ? 'global' : 'de este proyecto') + ' para ' + type + ' (' + no.rule + ').');
+      // Un permiso vale solo si cubre cada parte que dispara el bloqueo.
+      const free = (re) => {
+        if (allowed) return true;
+        const hit = parts.filter((c) => re.test(c));
+        return hit.length > 0 && hit.every((c) => (rule(c) || {}).ok);
+      };
+      if (PUBLISH_RE.test(cmd) && !free(PUBLISH_RE)) block('BLOQUEADO: publicar, desplegar, iniciar sesión en un registro o cambiar algo en la nube lo hace el humano. Dejar el paso escrito en el pipeline y listarlo en HUMAN.');
+      if (INSTALL_RE.test(cmd) && !free(INSTALL_RE)) {
         block(
           'BLOQUEADO: los agentes no descargan ni instalan herramientas por su cuenta. ' +
-          'Usar: node "' + path.join(__dirname, '..', 'tools', 'ensure-tools.js').replace(/\\/g, '/') + '" <herramienta> (opengrep, osv-scanner, gitleaks). ' +
+          'Usar: node "' + path.join(__dirname, '..', 'tools', 'ensure-tools.js').replace(/\\/g, '/') + '" <herramienta> (opengrep, osv-scanner, gitleaks, actionlint). ' +
           'Si no está ahí → reportar BLOCKED: falta <herramienta>.'
         );
       }
@@ -607,17 +846,22 @@ const modes = {
     const info = flowGate(p); // bloquea si el brief viola el flujo
     const file = statePath(p.session_id, 'spawns.json');
     const now = Date.now();
+    const ctx = projectCtx(p);
+    const max = ctx ? ctx.P.parallelMax(ctx.cfg) : num(process.env.GUARD_MAX_PARALLEL, 3);
     const busy = withLock(file, () => {
       const st = loadSpawns(file, now);
       const n = Object.keys(st.active).length + st.pending.length;
-      if (n < MAX_PARALLEL) st.pending.push(Object.assign({ ts: now }, info));
+      if (n < max) {
+        st.pending.push(Object.assign({ ts: now }, info));
+        if (info.task) st.briefs[info.type + '|' + info.task] = info;
+      }
       save(file, st);
-      return n < MAX_PARALLEL ? -1 : n;
+      return n < max ? -1 : n;
     });
     if (busy >= 0) {
       block(
-        'BLOQUEADO: ya hay ' + busy + ' subagentes activos (máximo ' + MAX_PARALLEL + '). ' +
-        'Esperar a que termine uno y relanzar.'
+        'BLOQUEADO: ya hay ' + busy + ' subagentes activos (máximo ' + max + '). ' +
+        'Esperar el aviso de que terminó uno y relanzar.'
       );
     }
   },
@@ -628,27 +872,40 @@ const modes = {
     const rec = withLock(file, () => {
       const st = loadSpawns(file, now);
       const type = String(p.agent_type || '');
-      let i = st.pending.findIndex((v) => v && typeof v === 'object' && v.type === type);
+      const same = st.pending.filter((v) => v && typeof v === 'object' && v.type === type);
+      let i = st.pending.indexOf(same[0]);
       if (i < 0) i = 0;
       const info = st.pending.splice(i, 1)[0];
       const rec = info && typeof info === 'object' && info.type === type ? info : { type };
+      // Varios del mismo tipo esperando: cuál es este se sabe recién al leer su brief (activeRecord).
+      if (same.length > 1 || (rec.twin && same.length)) {
+        rec.guess = true;
+        const mixed = ['model', 'effort'].filter((k) => rec['_' + k] || same.some((v) => v[k] !== rec[k]));
+        same.forEach((v) => {
+          v.twin = true;
+          mixed.forEach((k) => { v['_' + k] = true; }); // no se sabe qué potencia le tocó: no decir nada
+        });
+      }
       st.active[String(p.agent_id || 'anon-' + now)] = Object.assign({}, rec, { ts: now, tests: 0 });
       save(file, st);
       return rec;
     });
     if (!CREW.has(rec.type)) return;
-    const mine = loadGrants(p).filter((g) => g.agent === rec.type && (!g.task || g.task === rec.task)).map(showGrant);
+    const x = rulesOf(p);
+    const own = x ? x.R.text(x.r, rec.type) : '';
+    const mine = loadGrants(p).filter((g) => g.agent === rec.type && (rec.guess || !g.task || g.task === rec.task)).map(showGrant);
     const info = [];
-    if (rec.model || rec.effort) info.push('potencia de esta corrida: ' + [rec.model, rec.effort].filter(Boolean).join('/'));
-    if (rec.granted) info.push('mode ' + rec.mode + ' autorizado por el humano sin cambios de código: se pueden modificar tests existentes; tope ' + rec.budget + ' tests nuevos');
+    if (!rec._model && !rec._effort && (rec.model || rec.effort)) info.push('potencia de esta corrida: ' + [rec.model, rec.effort].filter(Boolean).join('/'));
+    if (rec.granted && !rec.guess) info.push('mode ' + rec.mode + ' autorizado por el humano sin cambios de código: se pueden modificar tests existentes; tope ' + rec.budget + ' tests nuevos');
     if (mine.length) info.push('autorizado por el humano: ' + mine.join('; '));
-    if (info.length) {
-      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: 'RUNTIME: ' + info.join(' — ') } }));
+    if (info.length || own) {
+      process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'SubagentStart', additionalContext: [info.length ? 'RUNTIME: ' + info.join(' — ') : '', own].filter(Boolean).join('\n') } }));
     }
   },
 
   'spawn-done'(p) {
-    logUsage(p);
+    if (String(p.agent_type || '') === 'code-reviewer' && reviewDone(p)) return; // sigue trabajando
+    logUsage(p, activeRecord(p));
     const file = statePath(p.session_id, 'spawns.json');
     const now = Date.now();
     withLock(file, () => {
@@ -667,8 +924,6 @@ const modes = {
 };
 
 function main() {
-  // Sesiones del harness (harness/): tienen sus propios controles (permisos por task + git).
-  if (process.env.GDC_HARNESS === '1') return;
   const mode = process.argv[2];
   if (!Object.prototype.hasOwnProperty.call(modes, mode)) return;
   let payload;

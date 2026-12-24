@@ -24,10 +24,14 @@ Decided by code, not by the model. Any of these asks for your review:
 - The task is `sensitive`, `level: hard|max`, changes the public API, or its title has `!` (breaking change).
 - It deletes files, or touches files you had already modified before the task started.
 - It is the first commit of the repo.
+- `verify.js` found a possible secret, unsafe code or a vulnerable dependency in it.
+- Nothing could be verified: the project has no `build_cmd` and no tests to run.
+
+Before any of this, the crew's commits need valid evidence from [`verify.js`](tools/verify.md): build and tests passing on that exact content. `verify: off` disables the requirement.
 
 ## Approving
 
-The chat shows the title, reasons and files. Review with `git diff` and type:
+The chat shows the title, reasons, files and the result of [`code-reviewer`](agents/code-reviewer.md). Review with the `git diff HEAD -- <files>` it gives you (a plain `git diff` also shows the tasks other agents have in progress) and type:
 
 | You type | Effect |
 |---|---|
@@ -37,7 +41,7 @@ The chat shows the title, reasons and files. Review with `git diff` and type:
 
 The `UserPromptSubmit` hook records it, so the model cannot approve on your behalf. The approval is tied to the exact content you reviewed: if a file changes afterwards, it expires and you are asked again. It is used once and lasts 24 h at most.
 
-From your own terminal you can also run `node ~/.claude/tools/commit.js T-003`: without `GDC_AGENT` it commits directly as you.
+From your own terminal you can also run `node ~/.claude/tools/commit.js T-003`: without `GDC_AGENT` it commits directly as you, verified or not.
 
 ## Commit messages: Conventional Commits 1.0.0
 
@@ -56,7 +60,7 @@ The task title in the plan **is** the commit title. It names the task, decides w
 
 ## The three protection layers
 
-1. **`guard.js` (PreToolUse on Bash).** Parses every command, including `;`, `&&`, pipes, `$(…)`, `bash -c`, `pwsh -Command`, `eval`, `xargs`, `node -e` with git inside, `git -C`, `git -c` and `git-<cmd>` forms. Allowlist of read-only git: anything else is blocked. It also blocks unsetting `GDC_AGENT` and writing approval files. Applies to the crew's subagents in any project, and to any Claude Code session in a project with `.gdc/` or a declared `commit_policy`.
+1. **`guard.js` (PreToolUse on Bash).** Parses every command, including `;`, `&&`, pipes, `$(…)`, `bash -c`, `pwsh -Command`, `eval`, `xargs`, `node -e` with git inside, `git -C`, `git -c` and `git-<cmd>` forms. Allowlist of read-only git: anything else is blocked. It also blocks unsetting `GDC_AGENT` and writing approval or evidence files. Applies to the crew's subagents in any project, and to any Claude Code session in a project with `.gdc/` or a declared `commit_policy`.
 2. **`GDC_AGENT=1`.** The installer adds it to the `env` of `~/.claude/settings.json`, so every command Claude Code launches carries it. Your terminal does not.
 3. **Project git hooks** (optional, recommended): `node ~/.claude/tools/git-hooks.js install`. With `GDC_AGENT=1`, `pre-push` always rejects, `pre-commit` accepts only `commit.js`, and `commit-msg` validates the message. See [git-hooks](tools/git-hooks.md).
 

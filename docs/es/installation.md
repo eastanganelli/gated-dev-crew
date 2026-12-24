@@ -26,7 +26,8 @@ node ~/.claude/tools/ensure-tools.js
 
 | Flag | Efecto |
 |---|---|
-| `--update` | `git pull --ff-only` en este repo, reinstala y actualiza las herramientas de análisis si las tenés. |
+| `--update` | Instala la última versión de la **rama principal** del repo en GitHub, y actualiza las herramientas de análisis si las tenés. Si esta carpeta está en otra rama, queda ahí, sin tocar. No vuelve a una versión más vieja salvo que lo pidas con `--branch`. |
+| `--branch <rama>` | Con `--update`: instala otra rama, por ejemplo para probar un cambio antes de mergearlo. |
 | `--check` | Verifica archivos, hooks (corre uno de verdad), node, git y la versión de Claude Code. |
 | `--dry-run` | Muestra los cambios sin escribir nada. |
 | `--uninstall` | Revierte todo lo instalado. |
@@ -40,8 +41,8 @@ node ~/.claude/tools/ensure-tools.js
 
 | Pieza | Destino (`~/.claude/`) |
 |---|---|
-| 8 agentes | `agents/` |
-| Skill `/pipeline` | `skills/pipeline/` |
+| 9 agentes | `agents/` |
+| Skills `/pipeline`, `/gdc-init`, `/gdc-devops` y `/gdc-rules` | `skills/pipeline/`, `skills/gdc-init/`, `skills/gdc-devops/`, `skills/gdc-rules/` |
 | `guard.js`, `run.sh` | `hooks/` |
 | Tools y su librería compartida | `tools/`, `tools/lib/` |
 | Plantillas de proyecto | `tools/templates/` |
@@ -64,24 +65,25 @@ Denies: agentes integrados (Explore, Plan, general-purpose…) y lecturas de loc
 - `CLAUDE.md`: tus reglas se conservan; las nuestras van en un bloque entre `<!-- gated-dev-crew:start -->` y `<!-- gated-dev-crew:end -->` que se reemplaza al reinstalar.
 - **Rutas portables**: los hooks quedan como `sh "$HOME/.claude/hooks/run.sh" …` (Linux/macOS) o `node "$HOME/.claude/hooks/guard.js" …`, que funciona igual con `sh` (macOS/Linux), Git Bash y PowerShell. Con `CLAUDE_CONFIG_DIR` usa `$CLAUDE_CONFIG_DIR/…`. Solo `--target` a otra carpeta escribe rutas absolutas (con aviso).
 - Idempotente: reinstalar no duplica nada. `--uninstall` quita solo lo que agregó (incluidas las claves de `env`).
-- Los agentes con el mismo nombre se reemplazan (con backup). Los archivos de una versión anterior que ya no existen (por ejemplo `qa-test-author`) se quitan (con backup).
+- Los agentes con el mismo nombre se reemplazan (con backup). Los archivos de una versión anterior que ya no existen (por ejemplo `sec-review`) se quitan (con backup).
 - Migra las instalaciones hechas con el nombre anterior (`shipwright`).
 
 ## Reinstalar: qué se reemplaza y qué se conserva
 
 | Se reemplaza | Se conserva |
 |---|---|
-| Los agentes de este equipo, `skills/pipeline/`, `hooks/guard.js`, `tools/*.js`, `tools/lib/`, `tools/templates/` | Tus otros agentes, skills y hooks |
+| Los agentes de este equipo, `skills/pipeline/`, `skills/gdc-init/`, `skills/gdc-devops/`, `skills/gdc-rules/`, `hooks/guard.js`, `tools/*.js`, `tools/lib/`, `tools/templates/` | Tus otros agentes, skills y hooks |
 | El bloque entre marcadores de `~/.claude/CLAUDE.md` | Tus reglas fuera del bloque |
 | Los hooks de `guard.js` en `settings.json`; sus `permissions.deny` se agregan sin duplicar | Todo lo demás de `settings.json` |
 | — | Todo lo de tus proyectos: `.claude/`, `CLAUDE.md`, `.gdc/`, git hooks |
+| — | Tus reglas globales: `~/.claude/gdc.json` |
 | — | Los binarios descargados en `~/.claude/tools/bin/` |
 
 **No edites los archivos instalados** en `~/.claude/agents/` ni `~/.claude/tools/`. Para cambios globales editá `payload/` y reinstalá; para cambios de un proyecto usá los archivos del proyecto (ver [Configuración](configuration.md)).
 
 ## Después de instalar, por proyecto
 
-1. Copiá la [plantilla](tools/templates.md) que corresponda al `CLAUDE.md` del proyecto y ajustá comandos y claves.
+1. Escribí `/gdc-init`: encuentra y prueba los comandos del proyecto, en cualquier lenguaje, y los guarda en su `CLAUDE.md` con tu OK ([init](tools/init.md)). A mano: copiá una [plantilla](tools/templates.md) y ajustala.
 2. Opcional, recomendado: `node ~/.claude/tools/git-hooks.js install` (ver [Política de git](git-policy.md)).
 3. Si vas a correr sin intervención, permití los comandos del proyecto en `.claude/settings.json` (ver [Configuración → Permisos](configuration.md#4-permisos)).
 

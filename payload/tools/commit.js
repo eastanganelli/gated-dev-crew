@@ -15,6 +15,9 @@
  *
  * "Grande" lo decide el código, no el modelo: review_max_lines, review_max_files, review_globs, task
  * sensible/difícil, API pública, breaking change, archivos borrados o con cambios previos del humano.
+ * Con código en el cambio, el equipo no commitea sin evidencia vigente de verify.js (build y tests en
+ * verde sobre ese contenido exacto). Sin build_cmd ni test_cmd no hay qué verificar: pide review.
+ *
  * Nunca hace push. El task commiteado se borra de .gdc/plan.json.
  *
  * Salida: una línea (OK | REVIEW | SUGERIDO | ERROR). Exit: 0 ok · 3 espera al humano · 2 error.
@@ -26,6 +29,7 @@ const P = require('./lib/project');
 const L = require('./lib/plan');
 const C = require('./lib/commit');
 const M = require('./lib/commit-msg');
+const V = require('./lib/verify');
 
 const args = process.argv.slice(2);
 const opt = (n) => {
@@ -37,6 +41,8 @@ function out(code, msg) {
   (code === 2 ? process.stderr : process.stdout).write(msg + '\n');
   return code;
 }
+
+const unverifiedState = (s) => s === 'none' || s === 'stale';
 
 function main() {
   if (!args.length || args.includes('--help') || args.includes('-h')) {
@@ -69,8 +75,10 @@ function main() {
   const stat = '+' + a.added + '/-' + a.removed + ' en ' + a.files.length + ': ' + a.files.slice(0, 8).join(', ') + (a.files.length > 8 ? '…' : '');
   const refs = plan.id + '/' + id;
   const save = (msg) => {
+    if (V.entry(root, plan, t).review) plan.reviewed.push(id);
     const phase = L.fold(plan, t);
-    try { fs.unlinkSync(path.join(root, '.gdc', 'changes', id + '.json')); } catch (e) { /* no había */ }
+    for (const ext of ['.json', '.log']) try { fs.unlinkSync(path.join(root, '.gdc', 'changes', id + ext)); } catch (e) { /* no había */ }
+    V.forget(root, plan, t);
     L.save(root, plan);
     return out(0, msg + (phase ? '\n' + phase : ''));
   };
@@ -80,13 +88,19 @@ function main() {
   }
 
   const human = !C.inAgent();
+  const ev = human ? 'ok' : V.state(root, plan, t, cfg, a.files);
+  if (ev === 'empty') a.reasons.push('nada verificado: el proyecto no tiene build_cmd ni tests');
+  const sec = human ? [] : V.entry(root, plan, t).sec || [];
+  if (sec.length && !unverifiedState(ev)) a.reasons.push('hallazgos de seguridad: ' + sec.slice(0, 3).join(', ') + (sec.length > 3 ? '…' : ''));
+  const unverified = { none: 'sin verificar', stale: 'cambió después de verificar' }[ev];
+  if (unverified && !args.includes('--check')) return out(2, 'ERROR: ' + id + ' ' + unverified + '. Correr: verify.js ' + id);
   if (cfg.commit_policy === 'human-only' && !human) {
     if (args.includes('--check')) return out(0, 'SUGERIDO ' + id + ' — ' + stat);
     plan.commits.push(t.title + ' — ' + a.files.join(', '));
     return save('SUGERIDO ' + id + ': ' + t.title + ' — ' + stat);
   }
   const appr = human ? 'ok' : C.approval(root, plan, t);
-  if (args.includes('--check')) return out(0, (a.reasons.length ? 'REVIEW ' : 'CHICO ') + id + ' — ' + stat + (a.reasons.length ? ' — ' + a.reasons.join('; ') : ''));
+  if (args.includes('--check')) return out(0, (a.reasons.length ? 'REVIEW ' : 'CHICO ') + id + ' — ' + stat + (a.reasons.length ? ' — ' + a.reasons.join('; ') : '') + (unverified ? ' — ' + unverified : ''));
   if (a.reasons.length && appr !== 'ok') {
     if (t.status !== 'review' || (why && why !== t.why)) {
       t.status = 'review';
@@ -94,8 +108,9 @@ function main() {
       L.save(root, plan);
     }
     return out(3, 'REVIEW ' + id + ' ' + t.title + ' — ' + a.reasons.join('; ') + ' — ' + stat +
+      (V.hasCode(a.files, cfg) ? ' — ' + V.reviewNote(root, plan, t, cfg) : '') +
       (appr === 'stale' ? ' — cambió después del OK: pedirlo de nuevo' : '') +
-      '\nFrenar y mostrar esto al humano. Aprueba escribiendo en el chat: aprobar ' + id);
+      '\nMostrar esto al humano. Revisa con: git diff HEAD -- ' + a.files.slice(0, 8).join(' ') + '\nAprueba escribiendo en el chat: aprobar ' + id);
   }
   // Aprobado (o desde su terminal) → el commit es del humano. Chico → del agente.
   const asHuman = appr === 'ok';

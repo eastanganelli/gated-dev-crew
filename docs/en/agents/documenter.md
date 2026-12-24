@@ -13,8 +13,11 @@ Keeps documentation in sync with shipped code, once per plan.
 1. Reads the brief and the `changed` ranges.
 2. Reads the existing entry points (`README*`, `docs/`, changelog) and matches their style.
 3. Updates only what the change affects: function and module docs, a README section, a changelog line.
+4. Checks that every command, flag, path, URL, version, key and symbol it wrote appears verbatim in the code, the brief or an existing doc. Otherwise it removes it and reports `SKIP`.
 
 ## Limits
 
 - Never changes executable logic (statements, signatures, imports). Docstrings and comments in code are allowed; a docstring that would need a logic change is skipped and reported.
-- Not restricted by the write-zone hook (it may touch comments in code); never tests. Read-only git.
+- Not restricted by the write-zone hook (it may touch comments in code); never tests. It has no Bash, so no git.
+- Writes docs in full sentences and the page's own tone; the compressed style is only for its report.
+- A change over roughly 40% of a page is not made: it reports `SKIP … needs rewrite` and you decide. Headings and anchors stay.

@@ -7,13 +7,15 @@ Lee y actualiza `.gdc/plan.json` para que el Tech Leader nunca tenga que leer ni
 El archivo es para Claude, no para personas: una línea por task abierto, sin campos vacíos. Un task commiteado se borra (queda en git log) y el plan se borra al cerrar. Lo único que queda es `.gdc/last.json`, una línea que se pisa cada vez. Lo que tengas que saber se dice en el chat.
 
 ```bash
-node ~/.claude/tools/plan.js status                  # resumen corto (lo que muestra "estado")
-node ~/.claude/tools/plan.js next                    # solo el próximo task abierto, o los datos del cierre
-node ~/.claude/tools/plan.js check                   # valida y normaliza un plan recién escrito
+node ~/.claude/tools/plan.js status                  # tablero: en curso, en review, listos, esperan, bloqueados (lo que muestra "estado")
+node ~/.claude/tools/plan.js next                    # lo que está en curso y lo que se puede lanzar ya, o los datos del cierre (--all: con detalle)
+node ~/.claude/tools/plan.js check                   # valida un plan recién escrito y muestra qué tasks van juntos
 node ~/.claude/tools/plan.js set T-001 done changed=src/a.ts:1-9,tests/a.test.ts api=yes
 node ~/.claude/tools/plan.js add "fix(api): handle null" files=src/a.ts
 node ~/.claude/tools/plan.js drop T-001 | note "…" | human "…" | wait | ok | close
 ```
+
+`deps=T-001,T-002` lista los tasks que tienen que estar commiteados antes. Rechaza tasks inexistentes, círculos y dependencias de una fase posterior. Descartar un task lo saca de los `deps` de los demás.
 
 Estados: `todo`, `doing`, `done` (falta el commit), `review` (espera tu OK), `blocked`. `done` exige pasar antes por `doing`: ahí se registra qué archivos ya tenías modificados.
 

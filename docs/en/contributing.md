@@ -12,16 +12,20 @@ payload/                   everything that gets installed
   agents/*.md              agent prompts (front matter + English instructions)
   shared/tech-leader-core.md   Tech Leader rules (Spanish), embedded into tech-leader.md and the skill
   skills/pipeline/SKILL.md     /pipeline skill
+  skills/gdc-init/SKILL.md     /gdc-init skill
+  skills/gdc-devops/SKILL.md   /gdc-devops skill
+  skills/gdc-rules/SKILL.md    /gdc-rules skill
   hooks/guard.js           hooks (one script, one mode per event)
   tools/*.js               CLI tools
-  tools/lib/*.js           shared library (project config, diff, symbols, git policy, coverage)
+  tools/lib/*.js           shared library (project config, languages, diff, symbols, verification, git policy…)
   tools/templates/         project CLAUDE.md per stack + settings.env example
   CLAUDE.md                global rules block
-  models.json              model versions, used by the installer and the harness
+  models.json              model versions, used by the installer
   settings.fragment.json   hooks, denies and env merged into settings.json
 test/tools.test.js         tests for tools, library and hooks (node:test)
+test/bench.test.js         the benchmark itself, with a simulated Claude Code
+bench/                     benchmark tasks and runner (not installed)
 docs/en, docs/es           documentation, same file names in both languages
-harness/                   code-driven orchestrator (separate package, ESM)
 ```
 
 ## Principles
@@ -33,7 +37,7 @@ harness/                   code-driven orchestrator (separate package, ESM)
 
 ## Conventions
 
-- **Node only, no npm dependencies** in `payload/` and `install.js`: only `node:` built-ins, CommonJS, compatible with Node 16 (no APIs newer than that). The harness is a separate ESM package and may have dependencies.
+- **Node only, no npm dependencies** in `payload/` and `install.js`: only `node:` built-ins, CommonJS, compatible with Node 16 (no APIs newer than that).
 - **Cross-platform**: Windows (cmd, PowerShell, Git Bash), macOS and Linux. Use `path`, normalize `\` to `/` for comparisons, case-insensitive paths on Windows, `windowsHide: true` when spawning.
 - **Hooks fail open**: any internal error → exit 0. Block with exit 2 and one clear message on stderr that tells the agent what to do next. Keep them fast (they run on every tool call).
 - **Tools**: a header comment that doubles as `--help`; short one-line output; exit codes `0` ok, `1` findings/over limit, `2` error.
@@ -47,7 +51,7 @@ harness/                   code-driven orchestrator (separate package, ESM)
 ```bash
 git clone https://github.com/<your-user>/gated-dev-crew.git
 cd gated-dev-crew
-npm test                                   # node --test test/tools.test.js (Node 18+)
+npm test                                   # tools, hooks and benchmark (Node 20+; the benchmark tests are skipped below)
 node install.js --dry-run
 node install.js --target /tmp/claude-test  # try a real install somewhere else
 node install.js --target /tmp/claude-test --uninstall
@@ -85,6 +89,18 @@ Renamed or removed agents are cleaned up automatically on reinstall (with backup
 3. Docs: `docs/*/tools/<name>.md`, `docs/*/tools/README.md`, and the READMEs if user-facing.
 4. If agents use it, reference it with `{{CLAUDE_HOME}}/tools/<name>.js` in their prompts and in `payload/CLAUDE.md`.
 
+### Add a language
+
+1. `payload/tools/lib/detect.js`: an entry in `DETECTORS` (which files give it away, and its commands). Only read files there; never run anything. What cannot be worked out goes in `missing`, as a question.
+2. `payload/tools/lib/ops.js`: dependencies, debug, release, CI image and caches. Official image with a fixed version; if there is none, `ask`.
+3. `payload/tools/lib/changes.js`: how functions are declared (`LANGS`) and test cases counted (`TEST_RES`).
+4. If its tests live in unusual folders, `unit_test_globs` or `e2e_globs` in `project.js`.
+5. A case in the language tests in `test/tools.test.js`, and the table in `docs/*/tools/init.md`.
+
+### Update the CI versions
+
+The default language versions are in `V` in `payload/tools/lib/ops.js`; the GitHub actions, with their hash, in `ACTIONS` in `payload/tools/lib/pipeline.js`. Get the hash with `git ls-remote https://github.com/<action> 'refs/tags/<version>*'`.
+
 ### Add a stack template
 
 `payload/tools/templates/<stack>.md` with the same sections as the others ("Comandos", "Proyecto", "Notas"), and a row in `docs/*/tools/templates.md`.
@@ -98,5 +114,7 @@ Renamed or removed agents are cleaned up automatically on reinstall (with backup
 - Branch from `main`; one topic per pull request.
 - Commit messages in [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
 - Title and body follow the [Git policy](git-policy.md#commit-messages-conventional-commits-100); check one with `node payload/tools/commit.js --lint "<title>"`.
+- A change to a prompt, a model or the flow: compare it with the [benchmark](benchmark.md) (`--ref main --ref .`) and put the table in the PR.
+- Add the change to `docs/*/changelog.md`.
 - Before opening the PR: `npm test` passes, `node install.js --dry-run` runs clean, both languages of the docs are updated, and the README tables match the payload.
 - Describe in the PR what changes for an existing installation (files replaced, settings touched, new required keys).

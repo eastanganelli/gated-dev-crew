@@ -4,7 +4,7 @@
 
 Verifica el comportamiento visible: flujos de UI con Playwright y contratos HTTP/API. Nunca tests unitarios (son de [`unit-tester`](unit-tester.md)).
 
-- **Corre**: paso d, solo con `surface: ui|api|both` (el hook bloquea `none`), después de `unit-tester PASS`.
+- **Corre**: paso d, solo con `surface: ui|api|both` (el hook bloquea `none`) y tipos `feat` o `fix`.
 - **Entrada**: `task_id`, `mode`, `surface`, `changed`, `acceptance`, `a11y`, `e2e_cmd` (UI) y/o `api_test_cmd` (API), opcional `base_url`.
 - **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Haiku / low en `run`), máx. 25 turnos.
 
@@ -13,10 +13,11 @@ Verifica el comportamiento visible: flujos de UI con Playwright y contratos HTTP
 | Modo | Cuándo | Hace |
 |---|---|---|
 | `write+run` | pantalla, flujo, endpoint o forma de respuesta nuevos o cambiados | Escribe pocos tests e2e/API y corre los afectados |
-| `run` | re-chequeo, sin comportamiento visible nuevo | Corre los tests e2e/API afectados; nunca escribe archivos |
+| `run` | alternativa, solo si [`verify.js`](../tools/verify.md) no puede correr esos specs | Corre los tests e2e/API afectados; nunca escribe archivos |
 
 ## Entorno
 
+- ¿Todavía no hay pruebas? [`init.js --e2e`](../tools/init.md#pruebas-de-ui-y-de-api---e2e) las prepara para una app en cualquier lenguaje.
 - La app la levanta y la baja `webServer` de `playwright.config` (dentro del comando de test). Sin `webServer` ni `base_url` → `BLOCKED`. Nunca levanta un dev server por su cuenta.
 - Flags que ahorran tokens: `--reporter=line`, solo los specs afectados o `--grep`, `--only-changed`, `--last-failed` en la segunda corrida, `trace: 'retain-on-failure'` (reporta la ruta del trace, no su contenido).
 - Para explorar la UI en vivo usa `playwright-cli` (guarda los snapshots en disco) si está instalado, nunca Playwright MCP. Primero lee el código del componente.

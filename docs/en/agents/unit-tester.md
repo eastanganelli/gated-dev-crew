@@ -4,8 +4,8 @@
 
 Unit tests for one task, and only for what changed. UI and API tests are not its job (that is [`qa`](qa.md)).
 
-- **Runs**: step c, after `dev-coder DONE`. Not invoked for types `style` and `docs`.
-- **Input**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, optional `cov_cmd`, `full_suite`.
+- **Runs**: step c, after `dev-coder DONE`. Only for types `feat`, `fix` and `test`.
+- **Input**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, optional `cov_cmd`.
 - **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Haiku / low in `run`), max 20 turns.
 
 ## Modes
@@ -14,9 +14,9 @@ Unit tests for one task, and only for what changed. UI and API tests are not its
 |---|---|---|
 | `write+run` | types `feat`, `fix` | Writes a few tests for the new/modified symbols, runs targeted tests |
 | `write+run` authorized by you | type `test`, no code change | Fixes, updates or adds tests as asked, without weakening assertions |
-| `run` | refactor, config, or re-check | Runs affected tests only; never writes files |
+| `run` | fallback, only if [`verify.js`](../tools/verify.md) cannot run those tests | Runs affected tests only; never writes files |
 
-The hook runs [`change-detect`](../tools/change-detect.md) on `changed`. With no new or modified functions/methods, `write+run` is refused and the Tech Leader relaunches with `run`.
+The hook runs [`change-detect`](../tools/change-detect.md) on `changed`. With no new or modified functions/methods, `write+run` is refused and the Tech Leader skips it: `verify.js` runs the existing tests.
 
 ## Workflow (`write+run`)
 
@@ -27,13 +27,14 @@ The hook runs [`change-detect`](../tools/change-detect.md) on `changed`. With no
    - **Edge**: empty/null, limits, off-by-one, overflow, invalid input, dependency failure, concurrency.
    - **Security**: OWASP Top 10:2025 categories that apply to the touched code.
 4. Runs `test_cmd`; fixes its own failing test once; a product failure is `PROD BUG` (never weakens the test).
-5. `full_suite: true` (last task of the plan) → full suite once.
+
+The full suite is run by `verify.js` on the last task of the plan.
 
 ## Limits
 
 - **Budget**: 3 tests per new/modified symbol, max 10 per task (`test_budget_per_symbol`, `test_budget_max`). Enforced by the hook. Priority when capped: acceptance > security > edge.
 - No tests for unchanged code, getters/setters, already covered happy paths, heavy mocks or mass snapshots. Max 1 new test file per task.
-- Writes only unit test files (`unit_test_globs`); never product code. Max 3 test commands per run. Read-only git.
+- Writes only unit test files (`unit_test_globs`); never product code. Max 2 test commands per run. Read-only git.
 
 ## Output
 

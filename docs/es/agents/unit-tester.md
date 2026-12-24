@@ -4,8 +4,8 @@
 
 Tests unitarios de un task, y solo de lo que cambió. Los tests de UI y de API no son su trabajo (son de [`qa`](qa.md)).
 
-- **Corre**: paso c, después de `dev-coder DONE`. No se invoca con tipos `style` y `docs`.
-- **Entrada**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, opcional `cov_cmd`, `full_suite`.
+- **Corre**: paso c, después de `dev-coder DONE`. Solo con tipos `feat`, `fix` y `test`.
+- **Entrada**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, opcional `cov_cmd`.
 - **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Haiku / low en `run`), máx. 20 turnos.
 
 ## Modos
@@ -14,9 +14,9 @@ Tests unitarios de un task, y solo de lo que cambió. Los tests de UI y de API n
 |---|---|---|
 | `write+run` | tipos `feat`, `fix` | Escribe pocos tests para los símbolos nuevos/modificados y corre los afectados |
 | `write+run` autorizado por vos | tipo `test`, sin cambio de código | Corrige, actualiza o agrega los tests pedidos, sin debilitar asserts |
-| `run` | refactor, config o re-chequeo | Solo corre los tests afectados; nunca escribe archivos |
+| `run` | alternativa, solo si [`verify.js`](../tools/verify.md) no puede correr esos tests | Solo corre los tests afectados; nunca escribe archivos |
 
-El hook corre [`change-detect`](../tools/change-detect.md) sobre `changed`. Sin funciones/métodos nuevos ni modificados, `write+run` se rechaza y el Tech Leader lo relanza con `run`.
+El hook corre [`change-detect`](../tools/change-detect.md) sobre `changed`. Sin funciones/métodos nuevos ni modificados, `write+run` se rechaza y el Tech Leader lo saltea: los tests existentes los corre `verify.js`.
 
 ## Flujo (`write+run`)
 
@@ -27,13 +27,14 @@ El hook corre [`change-detect`](../tools/change-detect.md) sobre `changed`. Sin 
    - **Bordes**: vacío/null, límites, off-by-one, overflow, entrada inválida, falla de una dependencia, concurrencia.
    - **Seguridad**: las categorías de OWASP Top 10:2025 que apliquen al código tocado.
 4. Corre `test_cmd`; si falla su propio test lo corrige una vez; una falla del producto es `PROD BUG` (nunca debilita el test).
-5. `full_suite: true` (último task del plan) → suite completa una vez.
+
+La suite completa la corre `verify.js` en el último task del plan.
 
 ## Límites
 
 - **Tope**: 3 tests por símbolo nuevo/modificado, máx. 10 por task (`test_budget_per_symbol`, `test_budget_max`). Lo aplica el hook. Prioridad si no alcanza: aceptación > seguridad > bordes.
 - Nada de tests sobre código que no cambió, getters/setters, happy paths ya cubiertos, mocks pesados ni snapshots masivos. Máx. 1 archivo de test nuevo por task.
-- Escribe solo archivos de tests unitarios (`unit_test_globs`); nunca código de producción. Máx. 3 comandos de test por corrida. Git de solo lectura.
+- Escribe solo archivos de tests unitarios (`unit_test_globs`); nunca código de producción. Máx. 2 comandos de test por corrida. Git de solo lectura.
 
 ## Salida
 

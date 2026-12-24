@@ -12,12 +12,12 @@ On Linux and macOS it is launched through `hooks/run.sh`, which finds node even 
 
 | Mode | Event (matcher) | What it does |
 |---|---|---|
-| `loop` | PreToolUse `Bash\|Grep\|Glob\|Read` | Blocks the same call repeated `GUARD_MAX_REPEAT` times with no file change in between. For crew agents, blocks downloads and global installs (`curl -o`, `wget`, `curl \| sh`, `winget`, `pip install`, `npm -g`, `go install`…) and points to `ensure-tools.js`. Applies the [git policy](git-policy.md). For the Tech Leader in the main thread, allows only read-only git, `plan.js` and `commit.js` (plus `cd`, `head`, `tail`, `grep`, `wc`, `cat`). |
+| `loop` | PreToolUse `Bash\|Grep\|Glob\|Read` | Blocks the same call repeated `GUARD_MAX_REPEAT` times with no file change in between. For crew agents, blocks downloads and global installs (`curl -o`, `wget`, `curl \| sh`, `winget`, `pip install`, `npm -g`, `go install`…) and points to `ensure-tools.js`; it also blocks publishing, deploying and changing the cloud (`docker push`, `npm publish`, `kubectl apply`, `terraform apply`, `az`/`aws`/`gcloud` that create or change…): that is always yours. Applies the [git policy](git-policy.md). For the Tech Leader in the main thread, allows only read-only git, `plan.js`, `verify.js`, `sec-scan.js`, `init.js`, `pipeline.js`, `rules.js` and `commit.js` (plus `cd`, `head`, `tail`, `grep`, `wc`, `cat`). |
 | `reset` | PostToolUse `Edit\|Write\|MultiEdit` | Clears the repeat counters. |
-| `spawn-pre` | PreToolUse `Agent\|Task` | Caps parallel subagents (`GUARD_MAX_PARALLEL`). Flow gates, below. |
+| `spawn-pre` | PreToolUse `Agent\|Task` | Caps parallel subagents (`parallel_max`, or `GUARD_MAX_PARALLEL`). Team and flow gates, below. |
 | `spawn-start` | SubagentStart | Turns the reservation into an active slot, remembers the brief's mode, task and test budget, and tells the agent its model, effort and your authorizations (`RUNTIME: …`). |
 | `user-prompt` | UserPromptSubmit | Records what you authorize in the chat, below. |
-| `spawn-done` | SubagentStop | Frees the slot; logs the transcript for [`usage-report`](tools/usage-report.md). |
+| `spawn-done` | SubagentStop | Frees the slot; logs the transcript for [`usage-report`](tools/usage-report.md). Records the `VERDICT` of `code-reviewer`; if the line is missing, asks for it once. |
 | `write-guard` | PreToolUse `Edit\|Write\|MultiEdit\|NotebookEdit` | Tech Leader: writes only `.gdc/plan.json`. Subagents: write zones and test budget, below. |
 | `plan-hint` | SessionStart | Clears the session's authorizations (except after auto-compaction). If there is a `.gdc/plan.json`, tells Claude. |
 | `ctx` | PostToolUse `Agent\|Task` | Measures the Tech Leader's context; past `GUARD_CTX_LIMIT` or `GUARD_PHASE_AGENTS` it asks to close the phase. |
@@ -26,11 +26,19 @@ On Linux and macOS it is launched through `hooks/run.sh`, which finds node even 
 
 | Agent | Blocked when | Message tells it to |
 |---|---|---|
-| `unit-tester` | `mode` missing; `mode: write+run` but [`change-detect`](tools/change-detect.md) finds no new or modified functions/methods in the brief's `changed` | Relaunch with `mode: run` (or skip it if there is no code). Does not count as a retry. |
+| `unit-tester` | `mode` missing; `mode: write+run` but [`change-detect`](tools/change-detect.md) finds no new or modified functions/methods in the brief's `changed` | Skip `unit-tester` and go on with [`verify.js`](tools/verify.md), which runs the existing tests. Does not count as a retry. |
 | `qa` | `surface` is not `ui`, `api` or `both`; `mode` missing | Not invoke `qa` for `surface: none`. |
 | `ui-designer` | `mode` is not `propose`, `review` or `apply` | Add the mode. |
+| `code-reviewer` | `changed` missing; the task has no valid evidence from [`verify.js`](tools/verify.md) | Run `verify.js` first. Does not count as a retry. |
+| `dev-coder`, `devops` | The project's `CLAUDE.md` has no `project_type`, `project_structure` or `project_context` | Ask you. Does not count as a retry. |
 
 For `unit-tester` it also stores the analysis in `.gdc/changes/<task>.json` (used by `test-budget.js`).
+
+## Team gate
+
+Lets several agents work at once only when it is safe: the table is in [Workflow](workflow.md#working-as-a-team). It also blocks a `dev-coder` whose task still has uncommitted `deps` or shares files with one in progress, and `verify.js` while someone is writing. The message starts with `BLOQUEADO (equipo)` and means "not yet": it is not an error and does not count as a retry.
+
+**File ownership** (`write-guard`): a file belongs to the open task that lists it, or to the first one that writes it. An agent on another task gets `lo está usando T-00N`. When several agents of the same type start together, the hook tells them apart by reading the `task_id` in each one's transcript; if it cannot, it does not enforce ownership.
 
 ## Power gate
 
@@ -48,7 +56,13 @@ You type them in the chat, at the start of the message. The model cannot write t
 | `autorizo dev-coder fable max T-003` | Lifts the model and effort ceiling |
 | `revocar` | Removes all of them |
 
-With a task ID it applies only to that task. They last for this session: `/clear`, a new chat or `--resume` start with none. When an agent needs one it returns `REQUEST: mode`, and the Tech Leader gives you the exact phrase. `aprobar T-003` is for commits: see [Git policy](git-policy.md#approving).
+With a task ID it applies only to that task. They last for this session: `/clear`, a new chat or `--resume` start with none. When an agent needs one it returns `REQUEST: mode`, and the Tech Leader gives you the exact phrase. `aprobar T-003` is for commits: see [Git policy](git-policy.md#approving). `aprobar comandos` saves the project commands that [`init.js`](tools/init.md) proposed.
+
+## Project rules
+
+Before applying its own limits, `guard.js` looks at the project's hook (`.gdc/hook.js`), then its rules (`.gdc/config.json`), and then your global rules (`~/.claude/gdc.json`). The first one with an opinion decides, so the project takes priority. The message says which level blocked: `regla de este proyecto` or `regla global`. Details: [rules](tools/rules.md).
+
+An agent cannot write those files. `aprobar reglas` in the chat approves what loosens a limit.
 
 ## Write zones and test budget (`write-guard`)
 
@@ -58,10 +72,13 @@ With a task ID it applies only to that task. They last for this session: `/clear
 | `unit-tester` | Unit tests (`unit_test_globs`); nothing in `run` mode | Product code, e2e/API tests |
 | `qa` | e2e/API tests (`e2e_globs`) and `playwright.config.*`; nothing in `run` mode | Product code, unit tests |
 | `ui-designer` | Only in `apply`: UI files (`ui_globs`) and `design_tokens` | Logic, tests, docs |
-| `sec-review` | Nothing | — |
+| `code-reviewer` | Nothing | — |
 | `documenter` | Not restricted by the hook (its prompt limits it to docs and comments) | — |
+| `devops` | Pipelines, containers and local command files (`ops_globs`) | Product code, tests, docs |
 
-**Test budget**: each Edit/Write/MultiEdit is measured as "test cases after minus before" (`it(`, `test(`, `testWidgets(`, `[Fact]`, `[Theory]`, `[Test]`, `def test_`, `TEST(`, `TEST_F(`, `func Test`, `#[test]`, `@Test`…). Once the running total for that agent would pass its budget (`unit-tester`: from `change-detect`, 3 per symbol, max 10; `qa`: `e2e_budget_max`, 8), the write is blocked.
+**No Go**: no crew agent can create `.go` files or a `go.mod` in a project that has none.
+
+**Test budget**: each Edit/Write/MultiEdit is measured as "test cases after minus before" (`it(`, `test(`, `testWidgets(`, `[Fact]`, `[Theory]`, `[Test]`, `def test_`, `TEST(`, `TEST_F(`, `func Test`, `#[test]`, `@Test`, RSpec, PHPUnit, XCTest, ExUnit…). Once the running total for that agent would pass its budget (`unit-tester`: from `change-detect`, 3 per symbol, max 10; `qa`: `e2e_budget_max`, 8), the write is blocked.
 
 ## Limits
 
@@ -70,8 +87,8 @@ With a task ID it applies only to that task. They last for this session: `/clear
 
 ## Variables
 
-`GUARD_MAX_REPEAT`, `GUARD_MAX_PARALLEL`, `GUARD_TTL`, `GUARD_PENDING_TTL`, `GUARD_CTX_LIMIT`, `GUARD_PHASE_AGENTS`: see [Configuration](configuration.md#2-environment-variables). With `GDC_HARNESS=1` (sessions started by the [harness](harness.md)) the hook does nothing: the harness has its own controls.
+`GUARD_MAX_REPEAT`, `GUARD_MAX_PARALLEL`, `GUARD_TTL`, `GUARD_PENDING_TTL`, `GUARD_CTX_LIMIT`, `GUARD_PHASE_AGENTS`: see [Configuration](configuration.md#2-environment-variables).
 
 ## Code
 
-`payload/hooks/guard.js` plus the shared library in `payload/tools/lib/` (`project.js`, `changes.js`, `git-policy.js`, `plan.js`, `commit.js`, `commit-msg.js`). Tests: `test/tools.test.js`.
+`payload/hooks/guard.js` plus the shared library in `payload/tools/lib/` (`project.js`, `changes.js`, `git-policy.js`, `plan.js`, `verify.js`, `commit.js`, `commit-msg.js`, `setup.js`, `detect.js`, `ops.js`, `rules.js`). Tests: `test/tools.test.js`.

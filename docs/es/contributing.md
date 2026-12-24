@@ -12,16 +12,20 @@ payload/                   todo lo que se instala
   agents/*.md              prompts de los agentes (front matter + instrucciones en inglés)
   shared/tech-leader-core.md   reglas del Tech Leader (español), se incrustan en tech-leader.md y en la skill
   skills/pipeline/SKILL.md     skill /pipeline
+  skills/gdc-init/SKILL.md     skill /gdc-init
+  skills/gdc-devops/SKILL.md   skill /gdc-devops
+  skills/gdc-rules/SKILL.md    skill /gdc-rules
   hooks/guard.js           hooks (un script, un modo por evento)
   tools/*.js               tools de línea de comandos
-  tools/lib/*.js           librería compartida (config del proyecto, diff, símbolos, política de git, cobertura)
+  tools/lib/*.js           librería compartida (config del proyecto, lenguajes, diff, símbolos, verificación, política de git…)
   tools/templates/         CLAUDE.md de proyecto por stack + ejemplo de env
   CLAUDE.md                bloque de reglas globales
-  models.json              versiones de los modelos, las usan el instalador y el harness
+  models.json              versiones de los modelos, las usa el instalador
   settings.fragment.json   hooks, denies y env que se fusionan en settings.json
 test/tools.test.js         tests de tools, librería y hooks (node:test)
+test/bench.test.js         el benchmark mismo, con un Claude Code simulado
+bench/                     tareas y corredor del benchmark (no se instala)
 docs/en, docs/es           documentación, mismos nombres de archivo en los dos idiomas
-harness/                   orquestador en código (paquete aparte, ESM)
 ```
 
 ## Principios
@@ -33,7 +37,7 @@ harness/                   orquestador en código (paquete aparte, ESM)
 
 ## Convenciones
 
-- **Solo Node, sin dependencias npm** en `payload/` e `install.js`: solo módulos `node:` integrados, CommonJS, compatible con Node 16 (nada de APIs más nuevas). El harness es un paquete ESM aparte y puede tener dependencias.
+- **Solo Node, sin dependencias npm** en `payload/` e `install.js`: solo módulos `node:` integrados, CommonJS, compatible con Node 16 (nada de APIs más nuevas).
 - **Multiplataforma**: Windows (cmd, PowerShell, Git Bash), macOS y Linux. Usá `path`, normalizá `\` a `/` para comparar, rutas sin distinguir mayúsculas en Windows, `windowsHide: true` al lanzar procesos.
 - **Los hooks fallan en abierto**: cualquier error interno → exit 0. Bloquear con exit 2 y un mensaje claro por stderr que le diga al agente qué hacer. Tienen que ser rápidos (corren en cada llamada a una herramienta).
 - **Tools**: un comentario de cabecera que sirve de `--help`; salida corta de una línea; códigos `0` ok, `1` hallazgos/se pasó del límite, `2` error.
@@ -47,7 +51,7 @@ harness/                   orquestador en código (paquete aparte, ESM)
 ```bash
 git clone https://github.com/<tu-usuario>/gated-dev-crew.git
 cd gated-dev-crew
-npm test                                   # node --test test/tools.test.js (Node 18+)
+npm test                                   # tools, hooks y benchmark (Node 20+; con menos se saltean los del benchmark)
 node install.js --dry-run
 node install.js --target /tmp/claude-test  # probar una instalación real en otro lado
 node install.js --target /tmp/claude-test --uninstall
@@ -85,6 +89,18 @@ Los agentes renombrados o quitados se limpian solos al reinstalar (con backup).
 3. Docs: `docs/*/tools/<nombre>.md`, `docs/*/tools/README.md`, y los READMEs si la usa el usuario.
 4. Si la usan los agentes, referenciala como `{{CLAUDE_HOME}}/tools/<nombre>.js` en sus prompts y en `payload/CLAUDE.md`.
 
+### Agregar un lenguaje
+
+1. `payload/tools/lib/detect.js`: una entrada en `DETECTORS` (qué archivos lo delatan y sus comandos). Ahí solo se leen archivos; nunca se ejecuta nada. Lo que no se puede deducir va en `missing`, como pregunta.
+2. `payload/tools/lib/ops.js`: dependencias, debug, release, imagen de CI y cachés. Imagen oficial con versión fija; si no hay, `ask`.
+3. `payload/tools/lib/changes.js`: cómo se declaran las funciones (`LANGS`) y cómo se cuentan los tests (`TEST_RES`).
+4. Si sus tests viven en carpetas poco comunes, `unit_test_globs` o `e2e_globs` en `project.js`.
+5. Un caso en los tests de lenguajes de `test/tools.test.js`, y la tabla de `docs/*/tools/init.md`.
+
+### Actualizar las versiones de la CI
+
+Las versiones por defecto de cada lenguaje están en `V`, en `payload/tools/lib/ops.js`; las acciones de GitHub, con su hash, en `ACTIONS`, en `payload/tools/lib/pipeline.js`. El hash sale de `git ls-remote https://github.com/<acción> 'refs/tags/<versión>*'`.
+
 ### Agregar una plantilla de stack
 
 `payload/tools/templates/<stack>.md` con las mismas secciones que las demás ("Comandos", "Proyecto", "Notas"), y una fila en `docs/*/tools/templates.md`.
@@ -98,5 +114,7 @@ Los agentes renombrados o quitados se limpian solos al reinstalar (con backup).
 - Rama desde `main`; un tema por pull request.
 - Mensajes de commit en [Conventional Commits](https://www.conventionalcommits.org/) (`feat:`, `fix:`, `docs:`, `refactor:`, `test:`, `chore:`).
 - Título y cuerpo según la [Política de git](git-policy.md#mensajes-conventional-commits-100); para validar uno: `node payload/tools/commit.js --lint "<título>"`.
+- Un cambio de prompt, de modelo o del flujo: compararlo con el [benchmark](benchmark.md) (`--ref main --ref .`) y poner la tabla en el PR.
+- Sumá el cambio a `docs/*/changelog.md`.
 - Antes de abrir el PR: `npm test` pasa, `node install.js --dry-run` corre limpio, las docs están actualizadas en los dos idiomas y las tablas de los READMEs coinciden con el payload.
 - Contá en el PR qué cambia para una instalación existente (archivos reemplazados, settings tocados, claves nuevas obligatorias).

@@ -2,7 +2,7 @@
 
 **English** · [Español](../../es/tools/ensure-tools.md) · [Tools](README.md)
 
-Installs and updates the analysis tools the agents use: **Opengrep** (SAST), **osv-scanner** (SCA) and **gitleaks** (secrets), into `~/.claude/tools/bin/`. One install serves every project.
+Installs and updates the analysis tools the agents use: **Opengrep** (SAST), **osv-scanner** (SCA), **gitleaks** (secrets) and **actionlint** (GitHub workflows), into `~/.claude/tools/bin/`. One install serves every project.
 
 ```bash
 node ~/.claude/tools/ensure-tools.js                    # ensure all (no network if checked < 7 days ago)
@@ -29,7 +29,7 @@ Windows 10/11 (x64, ARM64), macOS (Intel, Apple Silicon), Linux (x64, ARM64). `.
 
 ## Security
 
-- Official sources only: fixed repos (`opengrep/opengrep`, `google/osv-scanner`, `gitleaks/gitleaks`), HTTPS, GitHub hosts only.
+- Official sources only: fixed repos (`opengrep/opengrep`, `google/osv-scanner`, `gitleaks/gitleaks`, `rhysd/actionlint`), HTTPS, GitHub hosts only.
 - Ignores drafts and prereleases, and waits a minimum age (default 7 days): a compromised release is usually pulled within hours or days.
 - SHA-256 checked against GitHub's digest and the release checksums file (when present); both must match, and without either it does not install. Opengrep's Sigstore signature is verified with `cosign` when installed.
 - Smoke test (`--version`) before replacing the previous version; on failure nothing changes.

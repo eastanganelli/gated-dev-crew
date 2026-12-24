@@ -26,3 +26,5 @@ npm-debug.log*
 .DS_Store
 Thumbs.db
 desktop.ini
+payload/tools/usage-log.jsonl*
+bench/results/

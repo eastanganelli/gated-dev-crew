@@ -30,12 +30,14 @@ const optVal = (n) => {
 const CFG = process.env.CLAUDE_CONFIG_DIR || path.join(os.homedir(), '.claude');
 const LOG = optVal('--log') || path.join(CFG, 'tools', 'usage-log.jsonl');
 
-// USD por millón de tokens [input, output]. Escritura de caché: 1.25× (5 min) o 2× (1 h) del input; lectura: 0.1×.
+// USD por millón de tokens [input, output, lectura de caché]. Sin el tercero: 0.1× del input.
+// Escritura de caché: 1.25× (5 min) o 2× (1 h) del input.
+// Fuente: platform.claude.com/docs/en/about-claude/pricing (2026-12-23).
 const PRICES = [
-  // 5.6: sin precio publicado al 2026-12-23; se usa el de 5.5. Verificar en platform.claude.com/docs (pricing).
-  [/opus-5[-.][56]/, 4, 20],
-  [/sonnet-5[-.][56]/, 2, 10],
-  [/haiku-5-5|haiku-5\.5/, 0.1, 0.5],
+  [/opus-5[-.][56]/, 4, 20, 0.2],
+  [/sonnet-5[-.][56]/, 2, 10, 0.1],
+  [/haiku-5[-.]5/, 0.1, 0.5, 0.01, { over: 100000, times: 5 }], // pedidos de más de 100k tokens de entrada: 5×
+  [/fable-5[-.]2/, 8, 40, 0.2],
   [/fable|mythos/, 8, 40],
   [/opus/, 5, 25],
   [/sonnet/, 3, 15],
@@ -58,6 +60,8 @@ function readJsonl(file) {
   }
 }
 
+const zero = () => ({ calls: 0, input: 0, write5m: 0, write1h: 0, read: 0, output: 0, usd: 0 });
+
 // Suma usage de un transcript. Un mensaje puede aparecer en varias líneas (un bloque de
 // contenido por línea) con el mismo usage: se cuenta una vez por message.id.
 function sumTranscript(file) {
@@ -74,11 +78,7 @@ function sumTranscript(file) {
     if (id) seen.add(id);
     const model = m.model || 'desconocido';
     if (model === '<synthetic>') continue;
-    const t = (byModel[model] = byModel[model] || { calls: 0, input: 0, write5m: 0, write1h: 0, read: 0, output: 0 });
-    t.calls++;
-    t.input += u.input_tokens || 0;
-    t.output += u.output_tokens || 0;
-    t.read += u.cache_read_input_tokens || 0;
+    const t = { calls: 1, input: u.input_tokens || 0, write5m: 0, write1h: 0, read: u.cache_read_input_tokens || 0, output: u.output_tokens || 0 };
     const cc = u.cache_creation || {};
     if (cc.ephemeral_5m_input_tokens !== undefined || cc.ephemeral_1h_input_tokens !== undefined) {
       t.write5m += cc.ephemeral_5m_input_tokens || 0;
@@ -86,6 +86,9 @@ function sumTranscript(file) {
     } else {
       t.write5m += u.cache_creation_input_tokens || 0;
     }
+    t.usd = cost(model, t); // por pedido: el precio puede depender de su tamaño
+    const sum = (byModel[model] = byModel[model] || zero());
+    for (const k of Object.keys(sum)) sum[k] = t[k] === null || sum[k] === null ? null : sum[k] + t[k];
   }
   return byModel;
 }
@@ -93,8 +96,9 @@ function sumTranscript(file) {
 function cost(model, t) {
   const p = PRICES.find(([re]) => re.test(model));
   if (!p) return null;
-  const [, i, o] = p;
-  return (t.input * i + t.write5m * i * 1.25 + t.write1h * i * 2 + t.read * i * 0.1 + t.output * o) / 1e6;
+  const [, i, o, read = i * 0.1, tier] = p;
+  const times = tier && t.input + t.write5m + t.write1h + t.read > tier.over ? tier.times : 1;
+  return (times * (t.input * i + t.write5m * i * 1.25 + t.write1h * i * 2 + t.read * read + t.output * o)) / 1e6;
 }
 
 function main() {
@@ -119,8 +123,8 @@ function main() {
   const agg = {}; // agente → modelo → totales
   const add = (agent, byModel) => {
     for (const [model, t] of Object.entries(byModel || {})) {
-      const a = ((agg[agent] = agg[agent] || {})[model] = agg[agent][model] || { calls: 0, input: 0, write5m: 0, write1h: 0, read: 0, output: 0, runs: 0 });
-      for (const k of ['calls', 'input', 'write5m', 'write1h', 'read', 'output']) a[k] += t[k];
+      const a = ((agg[agent] = agg[agent] || {})[model] = agg[agent][model] || zero());
+      for (const k of Object.keys(a)) a[k] = t[k] === null || a[k] === null ? null : a[k] + t[k];
     }
   };
   const runs = {};
@@ -151,7 +155,7 @@ function main() {
   const rows = [];
   for (const [agent, models] of Object.entries(agg)) {
     for (const [model, t] of Object.entries(models)) {
-      rows.push({ agent, model, runs: runs[agent], calls: t.calls, input: t.input, cache_write: t.write5m + t.write1h, cache_read: t.read, output: t.output, usd: cost(model, t) });
+      rows.push({ agent, model, runs: runs[agent], calls: t.calls, input: t.input, cache_write: t.write5m + t.write1h, cache_read: t.read, output: t.output, usd: t.usd });
     }
   }
   rows.sort((a, b) => (b.usd || 0) - (a.usd || 0));

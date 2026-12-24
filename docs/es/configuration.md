@@ -20,11 +20,22 @@ Cómo ajustar límites, comandos, permisos, modelos e instrucciones, de forma gl
 |---|---|---|
 | Límites de los hooks y de las tools (variables) | `env` en `~/.claude/settings.json` | `env` en `.claude/settings.json` o `.claude/settings.local.json` |
 | Comandos de build, test, lint, SAST, SCA, secretos, e2e, cobertura | — | `CLAUDE.md` del proyecto |
-| Claves del proyecto (`a11y`, `commit_policy`, topes de tests, globs…) | — | `CLAUDE.md` del proyecto o `.gdc/config.json` |
+| Claves del proyecto (`a11y`, `commit_policy`, topes de tests, globs…) | `~/.claude/gdc.json` | `CLAUDE.md` del proyecto o `.gdc/config.json` |
+| Qué puede hacer cada agente | `~/.claude/gdc.json` ([reglas](tools/rules.md)) | `.gdc/config.json`, `.gdc/hook.js` |
 | Comandos que los agentes corren sin pedir permiso | `permissions.allow` en `~/.claude/settings.json` | `permissions.allow` en `.claude/settings.json` o `.claude/settings.local.json` |
 | Esfuerzo o instrucciones de un agente | `payload/agents/<agente>.md` + reinstalar | Copia del agente en `.claude/agents/` |
 | Versiones de los modelos | `payload/models.json` + reinstalar | `model:` en esa copia |
 | Reglas generales (ahorro de tokens, sesiones, git) | `payload/CLAUDE.md` + reinstalar | `CLAUDE.md` del proyecto |
+
+### Lo del proyecto tiene prioridad
+
+Si algo está en los dos lados, vale lo del proyecto:
+
+```
+.gdc/config.json ─► CLAUDE.md del proyecto ─► ~/.claude/gdc.json ─► default
+```
+
+Un agente copiado al `.claude/agents/` del proyecto también reemplaza al global. Aflojar lo que puede hacer un agente necesita tu OK una vez ([por qué](tools/rules.md#prohibir-vale-enseguida-aflojar-con-tu-ok)).
 
 ### Los tres archivos de settings
 
@@ -52,9 +63,9 @@ Van en el bloque `env` de cualquiera de los archivos de settings. Los valores so
 |---|---|---|---|
 | `GUARD_CTX_LIMIT` | `80000` | Tokens de contexto del Tech Leader a partir de los que cierra la fase | Global; por proyecto en monorepos grandes |
 | `GUARD_PHASE_AGENTS` | `15` | Subagentes en una conversación antes de cerrar la fase | Global |
-| `GUARD_MAX_PARALLEL` | `2` | Subagentes corriendo al mismo tiempo | Global |
+| `GUARD_MAX_PARALLEL` | — | Agentes trabajando a la vez, en los proyectos que no fijan `parallel_max` | Global |
 | `GUARD_MAX_REPEAT` | `3` | Llamadas idénticas seguidas (sin editar nada entre medio) antes de bloquear el loop | Global |
-| `GUARD_TTL` | `900` | Segundos tras los que un subagente que no avisó que terminó se da por abandonado | Global |
+| `GUARD_TTL` | `1800` | Segundos tras los que un subagente que no avisó que terminó se da por abandonado | Global |
 | `GUARD_PENDING_TTL` | `60` | Segundos que se reserva un cupo para un subagente que todavía no arrancó | Global |
 | `GDC_AGENT` | `1` (lo agrega el instalador) | Marca los comandos que lanza Claude Code; lo leen los [git hooks](git-policy.md) del proyecto | Global. No la pongas en tu terminal |
 | `GDC_TOOLS_MIN_AGE_DAYS` | `7` | Días mínimos de publicación de una versión antes de instalarla (`0` = la última) | Global |
@@ -96,39 +107,51 @@ Todas las variables con sus defaults: `~/.claude/tools/templates/settings.env.ex
 
 ## 3. Comandos y claves del proyecto
 
-Los agentes no adivinan comandos: los toman del `CLAUDE.md` del proyecto. Partí de una [plantilla](tools/templates.md) y copiá sus secciones "Comandos (gated-dev-crew)" y "Proyecto (gated-dev-crew)".
+Los agentes no adivinan comandos: los toman del `CLAUDE.md` del proyecto. La forma más rápida de escribirlos es `/gdc-init`, que los detecta y los prueba en cualquier lenguaje ([init](tools/init.md)). También podés partir de una [plantilla](tools/templates.md).
 
 ### Comandos
 
 | Clave | ¿Obligatoria? | Para qué | Quién la usa |
 |---|---|---|---|
-| `build_cmd` | Sí | Compilar o verificar que compila | `dev-coder`, `debugger` |
-| `test_cmd` | Sí | Tests unitarios; `{files}` se reemplaza por los archivos afectados | `unit-tester`, `debugger` |
+| `build_cmd` | Sí | Compilar o verificar que compila | `dev-coder`, `debugger`, `verify.js` |
+| `test_cmd` | Sí | Tests unitarios; `{files}` se reemplaza por los archivos afectados | `unit-tester`, `debugger`, `verify.js` |
 | `cov_cmd` | No | Tests con reporte de cobertura (lcov, Istanbul JSON, coverage.py JSON o Cobertura) para [`changed-coverage`](tools/changed-coverage.md) | `unit-tester` |
-| `e2e_cmd` | Para UI | Tests de UI con Playwright (o `integration_test` en Flutter); la app la levanta `webServer` | `qa` |
-| `api_test_cmd` | Para API | Tests de API (Playwright `request`, pytest, WebApplicationFactory, Schemathesis…) | `qa` |
+| `e2e_cmd` | Para UI | Tests de UI con Playwright (o `integration_test` en Flutter); la app la levanta `webServer` | `qa`, `verify.js` |
+| `api_test_cmd` | Para API | Tests de API (Playwright `request`, pytest, WebApplicationFactory, Schemathesis…) | `qa`, `verify.js` |
 | `a11y_cmd` | No | Linter o escáner de accesibilidad (eslint-plugin-jsx-a11y, pa11y-ci…) | `ui-designer` |
 | `base_url` | No | URL de la app si `playwright.config` no tiene `webServer` | `qa` |
 | `fmt_cmd` | No | Formatear los archivos editados | `dev-coder` |
-| `lint_cmd` | No | Linter; solo se miran los hallazgos en líneas nuevas | `dev-coder`, `sec-review` |
-| `sast_cmd` | No | Análisis estático de seguridad; tiene que emitir SARIF | `sec-review`, `debugger` |
-| `sca_cmd` | No | Vulnerabilidades en dependencias | `sec-review` |
-| `secrets_cmd` | No | Búsqueda de secretos | `sec-review`, `debugger` |
+| `lint_cmd` | No | Linter; solo se miran los hallazgos en líneas nuevas | `dev-coder`, `verify.js` |
+| `sast_cmd` | No | Análisis estático de seguridad; tiene que emitir SARIF | `verify.js`, `sec-scan.js` |
+| `sca_cmd` | No | Vulnerabilidades en dependencias | `verify.js`, `sec-scan.js` |
+| `secrets_cmd` | No | Búsqueda de secretos | `verify.js`, `sec-scan.js` |
+| `setup_cmd` | No | Instalar las dependencias | [`pipeline.js`](tools/pipeline.md) |
+| `debug_cmd` | No | Depurar en tu máquina; puede quedar abierto | Vos, `devops` |
+| `release_cmd` | No | Compilar lo que entregás. No tiene que publicarlo | [`pipeline.js`](tools/pipeline.md) |
+| `start_cmd` | Para servicios | Levantar la webapp, webapi o webservice | [`pipeline.js`](tools/pipeline.md#servicios-ciservicesyaml) |
 
 Reglas:
-- Comandos desde la raíz del repo.
-- `sast_cmd`, `sca_cmd`, `secrets_cmd`: un solo comando, **sin pipes**; el agente lo corre con `diff-findings.js --run`.
+- Comandos desde la raíz del repo. `clave[carpeta]` (`test_cmd[api]: dotnet test`) corre dentro de esa carpeta, con rutas relativas a ella, para los archivos que tiene. Una carpeta sin comando propio usa el de la raíz.
+- Sirve cualquier comando, en cualquier lenguaje, si termina solo y sale con un código distinto de 0 cuando falla.
+- Para correr solo los tests afectados: `{files}` donde el comando acepte una lista de archivos, o un marcador como `--filter "FullyQualifiedName~<Clase>"`. Sin ninguno de los dos, corre siempre la suite entera.
+- `sast_cmd`, `sca_cmd`, `secrets_cmd`: un solo comando, **sin pipes**; [`sec-scan.js`](tools/sec-scan.md) lo corre sin shell.
 - `lint_cmd` puede tener pipes; el agente agrega el filtro al final.
 - `none` desactiva un chequeo (por ejemplo `sast_cmd: none` en Flutter).
-- Falta `build_cmd`/`test_cmd`: el Tech Leader los pide una vez. Falta `e2e_cmd`/`api_test_cmd` en un task de UI/API: lo pide una vez; sin respuesta el task queda con `surface: none` y te lo anota.
+- Falta `build_cmd`/`test_cmd`: el Tech Leader los detecta con `init.js` y te pide que los apruebes. Falta `e2e_cmd`/`api_test_cmd` en un task de UI/API: ofrece una vez preparar las pruebas; sin respuesta el task queda con `surface: none` y te lo anota.
 
 ### Claves del proyecto
 
 | Clave | Default | Para qué |
 |---|---|---|
+| `project_type` | — (obligatoria) | `webapp`, `webapi`, `webservice`, `cli`, `desktop`, `library`, `mobile`, `firmware`, `game`, `other`. Solo los tres primeros quedan andando en un contenedor. Por carpeta: `project_type[api]` |
+| `project_structure` | — (obligatoria) | Cómo se organiza: módulos principales y qué hace cada uno, en una línea |
+| `project_context` | — (obligatoria) | Para qué es, quién lo usa y qué restricciones tiene, en una línea |
 | `platform` | — | `web`, `flutter`, `maui`, `wpf`, `unity`, `other`: qué checklist usa `ui-designer` |
 | `a11y` | `none` | `WCAG2.2-A`, `WCAG2.2-AA`, `WCAG2.2-AAA`. Con `none` no hay review de accesibilidad ni escaneo axe |
 | `design_tokens` | — | Archivo o carpeta de tokens del design system (lo lee y puede editar `ui-designer`) |
+| `parallel_max` | `3` | Agentes trabajando a la vez ([trabajo en equipo](workflow.md#trabajar-en-equipo)). `1` = de a uno |
+| `verify` | `on` | `on`: el equipo no puede commitear código hasta que [`verify.js`](tools/verify.md) haya pasado sobre él. `off`: no se exige |
+| `verify_timeout` | `540` | Segundos para toda una corrida de `verify.js` |
 | `commit_policy` | `gated` | `gated`: los commits chicos los hace el agente; los grandes piden tu OK y llevan tu nombre. `human-only`: los agentes solo sugieren ([Política de git](git-policy.md)) |
 | `agent_name`, `agent_email` | `Claude (gated-dev-crew)`, `noreply@anthropic.com` | Autor de los commits chicos |
 | `review_max_lines`, `review_max_files` | `150`, `8` | Por encima, el commit necesita tu review (las líneas de tests no cuentan) |
@@ -138,9 +161,9 @@ Reglas:
 | `test_budget_per_symbol` | `3` | Tests unitarios nuevos por función/método nuevo o modificado |
 | `test_budget_max` | `10` | Tope de tests unitarios nuevos por task |
 | `e2e_budget_max` | `8` | Tope de tests e2e/API nuevos por task |
-| `unit_test_globs`, `e2e_globs`, `ui_globs`, `doc_globs` | ver `payload/tools/lib/project.js` | Qué archivos son de cada agente. Lista separada por comas (array en JSON). Reemplaza el default completo |
+| `unit_test_globs`, `e2e_globs`, `ui_globs`, `doc_globs`, `ops_globs` | ver `payload/tools/lib/project.js` | Qué archivos son de cada agente. Lista separada por comas (array en JSON). Reemplaza el default completo |
 
-Las mismas claves valen en `.gdc/config.json` (le gana al `CLAUDE.md`). Un comentario al final de la línea (`a11y: none   # …`) se ignora.
+Las mismas claves valen en `.gdc/config.json` (le gana al `CLAUDE.md`) y, para todos tus proyectos, en `~/.claude/gdc.json` (le gana el proyecto). Un comentario al final de la línea (`a11y: none   # …`) se ignora.
 
 `e2e_globs` se evalúa antes que `unit_test_globs`. Si tus specs de Playwright viven en `tests/` junto a los unitarios, movelos (`e2e/` o `*.e2e.ts`) o declaralos en `e2e_globs`.
 
@@ -195,12 +218,13 @@ effort: medium
 | `qa` | `claude-sonnet-5-6` | medium | modo `run` → `haiku` + `low` |
 | `ui-designer` | `claude-sonnet-5-6` | medium | según `level` (`propose` complejo → `hard`) |
 | `debugger` | `claude-sonnet-5-6` | high | según `level`; el segundo ciclo sube un nivel |
-| `sec-review` | `claude-haiku-5-5` | low | task sensible → `sonnet` + `medium` |
+| `code-reviewer` | `claude-sonnet-5-6` | medium | según `level`; cierre con algún task `hard` → `opus` + `high` |
 | `documenter` | `claude-haiku-5-5` | low | — |
+| `devops` | `claude-sonnet-5-6` | medium | según el `level` del task |
 
 ### Versiones de los modelos
 
-`payload/models.json` es el único lugar con números de versión. Los agentes usan `{{MODEL_SONNET}}` y similares, que resuelve el instalador; el harness lee el mismo archivo. Cuando salga un modelo nuevo: cambiá el ID ahí y corré `node install.js`.
+`payload/models.json` es el único lugar con números de versión. Los agentes usan `{{MODEL_SONNET}}` y similares, que resuelve el instalador. Cuando salga un modelo nuevo: cambiá el ID ahí y corré `node install.js`.
 
 `claude-opus-5-6` y `claude-sonnet-5-6` necesitan Claude Code 2.1.354 o superior (te lo dice `node install.js --check`).
 
@@ -235,6 +259,7 @@ Un agente del proyecto le gana al global con el mismo nombre. Copiá el instalad
 | Querés cambiar | Global | Por proyecto |
 |---|---|---|
 | Lo que hace un agente | `payload/agents/<agente>.md` + reinstalar | Copia en `.claude/agents/` |
+| Sumarle una regla a un agente, o limitarlo | [`rules.js --global`](tools/rules.md) | [`rules.js`](tools/rules.md) |
 | Reglas del Tech Leader (pipeline, fases, plan) | `payload/shared/tech-leader-core.md` + reinstalar (se incrusta en `tech-leader.md` y en `/pipeline`) | Copia de `~/.claude/agents/tech-leader.md` en `.claude/agents/` |
 | Reglas para todas las sesiones | `payload/CLAUDE.md` + reinstalar | `CLAUDE.md` del proyecto |
 
@@ -252,5 +277,8 @@ En `~/.claude/CLAUDE.md` el instalador escribe entre `<!-- gated-dev-crew:start 
 | Herramientas de análisis instaladas | `node ~/.claude/tools/ensure-tools.js --check` |
 | Git hooks y política del proyecto | `node ~/.claude/tools/git-hooks.js status` |
 | Qué cambió y si hacen falta tests | `node ~/.claude/tools/change-detect.js` |
+| Qué comandos tiene el proyecto y si andan | `node ~/.claude/tools/init.js --check` |
+| Qué reglas valen acá y de qué nivel salen | `node ~/.claude/tools/rules.js` |
+| Si los pipelines coinciden con esos comandos | `node ~/.claude/tools/pipeline.js --check` |
 | Plan en curso | `node ~/.claude/tools/gdc-run.js --status`, o `estado` en el chat |
 | Consumo por agente | `node ~/.claude/tools/usage-report.js --last 3` |

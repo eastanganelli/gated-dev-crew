@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /*
  * ensure-tools.js — instala y actualiza las herramientas de análisis que usan los agentes:
- * opengrep (SAST), osv-scanner (SCA) y gitleaks (secretos). El filtro por diff es diff-findings.js.
+ * opengrep (SAST), osv-scanner (SCA), gitleaks (secretos) y actionlint (workflows de GitHub). El filtro por diff es diff-findings.js.
  * Sin dependencias, Node >= 16. Solo descarga releases oficiales de GitHub.
  *
  *   node ensure-tools.js                    asegura todas (sin red si se chequearon hace < 7 días)
@@ -144,6 +144,13 @@ const TOOLS = {
     sums: (v) => 'gitleaks_' + v + '_checksums.txt',
     exe: 'gitleaks',
     versionArgs: ['version'],
+  },
+  actionlint: {
+    repo: 'rhysd/actionlint',
+    asset: (v) => (ARCH ? 'actionlint_' + v + '_' + PLAT + '_' + (ARCH === 'x64' ? 'amd64' : 'arm64') + (IS_WIN ? '.zip' : '.tar.gz') : undefined),
+    sums: (v) => 'actionlint_' + v + '_checksums.txt',
+    exe: 'actionlint',
+    versionArgs: ['-version'],
   },
 };
 
