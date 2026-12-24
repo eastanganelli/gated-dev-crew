@@ -1132,6 +1132,66 @@ test('docs: completas, en los dos idiomas y sin enlaces rotos', () => {
   }
 });
 
+test('install: --update baja la rama principal, no la de la carpeta', () => {
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), 'gdc-up-'));
+  const git = (cwd, ...a) => {
+    const r = sh(cwd, 'git', ['-c', 'user.name=x', '-c', 'user.email=x@x'].concat(a));
+    assert.strictEqual(r.status, 0, a.join(' ') + r.stderr);
+    return r.stdout.trim();
+  };
+  // remoto de prueba con la copia de trabajo; la principal no se llama main, a propósito
+  const src = path.join(base, 'src');
+  for (const f of ['install.js', 'package.json', 'payload']) fs.cpSync(path.join(ROOT, f), path.join(src, f), { recursive: true });
+  const bump = (v) => fs.writeFileSync(path.join(src, 'package.json'), JSON.stringify({ name: 'x', version: v }));
+  const mark = (t) => fs.writeFileSync(path.join(src, 'payload/tools/marca.txt'), t);
+  git(src, 'init', '-q', '-b', 'trunk');
+  bump('3.0.0');
+  mark('principal 1');
+  git(src, 'add', '-A');
+  git(src, 'commit', '-qm', 'a');
+  git(base, 'clone', '-q', src, 'clon');
+  const clon = path.join(base, 'clon');
+  const target = path.join(base, 'c');
+  const run = (...a) => sh(clon, process.execPath, ['install.js', '--target', target].concat(a));
+  const got = () => fs.readFileSync(path.join(target, 'tools/marca.txt'), 'utf8');
+
+  git(clon, 'switch', '-qc', 'feat/x'); // rama local sin upstream y con cambios sin commitear
+  fs.writeFileSync(path.join(clon, 'payload/tools/marca.txt'), 'en curso');
+  mark('principal 2');
+  git(src, 'commit', '-qam', 'b');
+  let r = run('--update');
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /origin\/trunk \(rama principal\); esta carpeta sigue en feat\/x/);
+  assert.strictEqual(got(), 'principal 2');
+  assert.strictEqual(git(clon, 'symbolic-ref', '--short', 'HEAD'), 'feat/x');
+  assert.strictEqual(fs.readFileSync(path.join(clon, 'payload/tools/marca.txt'), 'utf8'), 'en curso', 'no toca lo que estaba en curso');
+  assert.strictEqual(git(clon, 'worktree', 'list').split('\n').length, 1, 'no deja la carpeta temporal');
+
+  // otra rama, a pedido
+  git(src, 'switch', '-qc', 'feat/y');
+  bump('4.0.0');
+  mark('rama y');
+  git(src, 'commit', '-qam', 'c');
+  git(src, 'switch', '-q', 'trunk');
+  assert.strictEqual(run('--update', '--branch', 'feat/y').status, 0);
+  assert.strictEqual(got(), 'rama y');
+  // la principal quedó más vieja que lo instalado: no vuelve atrás sola
+  r = run('--update');
+  assert.strictEqual(r.status, 1);
+  assert.match(r.stderr, /tiene la versión 3\.0\.0 y ya tenés instalada la 4\.0\.0/);
+  assert.strictEqual(got(), 'rama y');
+  assert.strictEqual(run('--update', '--branch', 'trunk').status, 0);
+  assert.strictEqual(got(), 'principal 2');
+  assert.match(run('--update', '--branch', 'no-existe').stderr, /no pude bajar no-existe/);
+  assert.strictEqual(run('--update', '--branch', '--upload-pack=x').status, 1);
+
+  // parada en la principal: avanza el clon
+  git(clon, 'checkout', '-q', '--', '.');
+  git(clon, 'switch', '-q', 'trunk');
+  assert.strictEqual(run('--update').status, 0);
+  assert.strictEqual(git(clon, 'rev-parse', 'HEAD'), git(src, 'rev-parse', 'trunk'));
+});
+
 test('install: instala, actualiza, verifica y desinstala', () => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'gdc home '));
   const cfg = path.join(home, '.claude');

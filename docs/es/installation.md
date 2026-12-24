@@ -26,7 +26,8 @@ node ~/.claude/tools/ensure-tools.js
 
 | Flag | Efecto |
 |---|---|
-| `--update` | `git pull --ff-only` en este repo, reinstala y actualiza las herramientas de análisis si las tenés. |
+| `--update` | Instala la última versión de la **rama principal** del repo en GitHub, y actualiza las herramientas de análisis si las tenés. Si esta carpeta está en otra rama, queda ahí, sin tocar. No vuelve a una versión más vieja salvo que lo pidas con `--branch`. |
+| `--branch <rama>` | Con `--update`: instala otra rama, por ejemplo para probar un cambio antes de mergearlo. |
 | `--check` | Verifica archivos, hooks (corre uno de verdad), node, git y la versión de Claude Code. |
 | `--dry-run` | Muestra los cambios sin escribir nada. |
 | `--uninstall` | Revierte todo lo instalado. |

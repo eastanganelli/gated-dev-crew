@@ -30,6 +30,7 @@
 - Un agente se da por perdido a los 30 minutos (eran 15), y `gdc-run.js` espera hasta una hora a los que siguen en segundo plano (el default de Claude Code es 10 minutos).
 - Ningún agente puede publicar, desplegar ni cambiar la nube: lo bloquea el hook.
 - El equipo no escribe Go, tampoco en scripts, salvo en proyectos que ya están en Go.
+- `install.js --update` instala siempre la rama principal del repo, esté en la rama que esté la carpeta. `--branch` instala otra.
 
 ### Se quita
 

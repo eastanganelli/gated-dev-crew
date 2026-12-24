@@ -30,6 +30,7 @@
 - An agent is considered gone after 30 minutes (it was 15), and `gdc-run.js` waits up to an hour for agents in the background (Claude Code's default is 10 minutes).
 - No agent can publish, deploy or change the cloud: the hook blocks it.
 - The crew does not write Go, scripts included, except in projects that are already in Go.
+- `install.js --update` always installs the repo's main branch, whatever branch the folder is on. `--branch` installs another one.
 
 ### Removed
 

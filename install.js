@@ -4,7 +4,8 @@
  * Instalador de Gated Dev Crew. Sin dependencias, solo Node >= 16.
  *
  *   node install.js              instala o actualiza (Windows, Linux y macOS)
- *   node install.js --update     trae la última versión del repo (git pull --ff-only) y reinstala
+ *   node install.js --update     instala la última versión de la rama principal del repo, esté donde esté esta carpeta
+ *                                (--branch <rama> para otra)
  *   node install.js --check      verifica la instalación, incluido que los hooks corran
  *   node install.js --dry-run    muestra qué haría, sin escribir nada
  *   node install.js --uninstall  revierte lo instalado
@@ -40,7 +41,9 @@ const optVal = (n) => {
 if (has('--help') || has('-h')) {
   console.log(`Uso: node install.js [opciones]
 
-  --update         git pull --ff-only en este repo, reinstala y actualiza las herramientas
+  --update         Baja la rama principal de GitHub, la instala y actualiza las herramientas.
+                   No cambia de rama esta carpeta
+  --branch <rama>  Con --update: instalar otra rama
   --check          Verifica archivos, hooks, node, git y versión de Claude Code
   --dry-run        Muestra los cambios sin escribir nada
   --uninstall      Quita lo instalado (agentes, skill, hook, reglas, settings).
@@ -441,19 +444,73 @@ function uninstall() {
 }
 
 // ------------------------------------------------------------------ update
+// Siempre instala la rama principal del repo en GitHub, sin importar en cuál esté parada esta carpeta.
+// Parada en otra rama, no la cambia ni toca lo que haya sin commitear: baja la principal a una carpeta temporal.
 function update() {
+  if (!fs.existsSync(path.join(ROOT, '.git'))) {
+    console.log('AVISO: esta carpeta no es un clon de git: se reinstala la versión que hay acá.');
+    return reinstall(ROOT);
+  }
   const git = (a, o) => spawnSync('git', a, Object.assign({ cwd: ROOT, encoding: 'utf8' }, o));
-  if (fs.existsSync(path.join(ROOT, '.git'))) {
-    if (git(['status', '--porcelain', '--untracked-files=no']).stdout.trim()) {
-      throw new Error('el repo tiene cambios sin commitear; commitealos o reinstalá sin --update');
-    }
-    log('git pull --ff-only');
-    if (!DRY && git(['pull', '--ff-only'], { stdio: 'inherit' }).status !== 0) throw new Error('git pull falló; no se instaló nada');
-  } else console.log('AVISO: esta carpeta no es un clon de git: se reinstala la versión que hay acá.');
-  // Proceso nuevo: puede haber cambiado este mismo script.
-  const rest = args.filter((a) => a !== '--update');
-  const r = spawnSync(process.execPath, [__filename].concat(rest), { stdio: 'inherit' });
-  if (r.status !== 0) process.exit(r.status || 1);
+  const out = (a) => {
+    const r = git(a);
+    return r.status === 0 ? r.stdout.trim() : '';
+  };
+  const wanted = optVal('--branch');
+  if (has('--branch') && (!wanted || wanted.startsWith('-') || git(['check-ref-format', '--branch', wanted]).status !== 0)) throw new Error('--branch espera el nombre de una rama');
+  const remote = out(['remote']).split(/\s+/).includes('origin') ? 'origin' : out(['remote']).split(/\s+/)[0];
+  if (!remote) throw new Error('este clon no tiene remoto: reinstalá sin --update');
+  // La principal la dice GitHub; sin eso, lo último que supo este clon.
+  const main = (/^ref: refs\/heads\/(\S+)\s+HEAD$/m.exec(out(['ls-remote', '--symref', remote, 'HEAD'])) || [])[1] ||
+    out(['symbolic-ref', '--short', 'refs/remotes/' + remote + '/HEAD']).replace(remote + '/', '') || 'main';
+  const branch = wanted || main;
+  const here = out(['symbolic-ref', '--short', 'HEAD']);
+  const label = branch + (branch === main ? ' (rama principal)' : '');
+
+  if (here === branch && out(['status', '--porcelain', '--untracked-files=no'])) throw new Error('el repo tiene cambios sin commitear; commitealos o reinstalá sin --update');
+  log('actualizar desde ' + remote + '/' + label + (here === branch ? '' : '; esta carpeta sigue en ' + (here || 'un commit suelto') + ', sin cambios'));
+  if (DRY) return here === branch ? reinstall(ROOT) : undefined;
+  if (git(['fetch', remote, 'refs/heads/' + branch], { stdio: 'inherit' }).status !== 0) throw new Error('no pude bajar ' + branch + ' de ' + remote + '; no se instaló nada');
+  const got = out(['rev-parse', 'FETCH_HEAD']);
+
+  // Una versión sin mergear puede ser más nueva que la principal: volver atrás tiene que ser a propósito.
+  const have = loadManifest().crew;
+  let next = '';
+  try { next = JSON.parse(out(['show', got + ':package.json'])).version; } catch (e) { /* sin versión: no se compara */ }
+  if (!wanted && have && next && older(next, have)) {
+    throw new Error(label + ' tiene la versión ' + next + ' y ya tenés instalada la ' + have + '. ¿Falta mergear? No se instaló nada.\n' +
+      '  Instalar lo que hay en esta carpeta: node install.js\n  Volver a la ' + next + ' igual: node install.js --update --branch ' + branch);
+  }
+
+  if (here === branch) {
+    if (git(['merge', '--ff-only', got], { stdio: 'inherit' }).status !== 0) throw new Error('tu rama ' + branch + ' tiene commits que no están en ' + remote + '; no se instaló nada');
+    return reinstall(ROOT);
+  }
+  const tmp = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'gdc-update-')), 'repo');
+  try {
+    if (git(['worktree', 'add', '--detach', tmp, got], { stdio: 'ignore' }).status !== 0) throw new Error('no pude preparar ' + branch + '; no se instaló nada');
+    reinstall(tmp);
+  } finally {
+    git(['worktree', 'remove', '--force', tmp]);
+    fs.rmSync(path.dirname(tmp), { recursive: true, force: true });
+    git(['worktree', 'prune']);
+  }
+}
+
+const older = (a, b) => {
+  const [x, y] = [a, b].map((v) => String(v).split('.').map((n) => parseInt(n, 10) || 0));
+  for (let i = 0; i < 3; i++) if ((x[i] || 0) !== (y[i] || 0)) return (x[i] || 0) < (y[i] || 0);
+  return false;
+};
+
+// En un proceso nuevo: puede haber cambiado este mismo script.
+function reinstall(from) {
+  const rest = args.filter((a, i) => a !== '--update' && a !== '--branch' && args[i - 1] !== '--branch');
+  const r = spawnSync(process.execPath, [path.join(from, 'install.js')].concat(rest), { stdio: 'inherit' });
+  if (r.status !== 0) {
+    process.exitCode = r.status || 1;
+    return;
+  }
   const tools = path.join(CLAUDE_DIR, 'tools');
   if (!DRY && !has('--tools') && fs.existsSync(path.join(tools, 'state.json'))) {
     spawnSync(process.execPath, [path.join(tools, 'ensure-tools.js'), '--update', '--dir', tools], { stdio: 'inherit' });
