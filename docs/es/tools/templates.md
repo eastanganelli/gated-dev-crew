@@ -2,6 +2,8 @@
 
 [English](../../en/tools/templates.md) · **Español** · [Tools](README.md)
 
+Para preparar un proyecto, empezá con `/gdc-init` ([init](init.md)): sirve para cualquier lenguaje. Las plantillas son una referencia para hacerlo a mano, con más notas por stack.
+
 `~/.claude/tools/templates/` tiene un `CLAUDE.md` de proyecto por stack. Copiá las secciones "Comandos (gated-dev-crew)" y "Proyecto (gated-dev-crew)" al `CLAUDE.md` de la raíz de tu proyecto y ajustalas.
 
 | Stack | Archivo | Unit | e2e / API | Cobertura | Accesibilidad |
@@ -17,4 +19,4 @@ Cada plantilla define `platform`, `a11y` y `commit_policy: gated`, y termina con
 
 `settings.env.example.json` lista todas las variables de entorno con su default.
 
-Reglas: comandos desde la raíz del repo; `{files}` se reemplaza por los archivos afectados; no agregues vos el filtro `diff-findings`; `sast_cmd`, `sca_cmd` y `secrets_cmd` son un solo comando sin pipes; `none` desactiva un chequeo.
+Reglas: comandos desde la raíz del repo, o dentro de la carpeta en `clave[carpeta]`; `{files}` se reemplaza por los archivos afectados; no agregues vos el filtro `diff-findings`; `sast_cmd`, `sca_cmd` y `secrets_cmd` son un solo comando sin pipes; `none` desactiva un chequeo.

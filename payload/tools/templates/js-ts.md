@@ -1,7 +1,7 @@
 <!-- Plantilla gated-dev-crew. Copiar al CLAUDE.md del proyecto y ajustar.
-     Reglas: comandos desde la raíz del repo. {files} = archivos cambiados (los reemplaza el agente).
+     Reglas: comandos desde la raíz del repo. {files} = archivos cambiados (los reemplaza el agente o verify.js).
      Los *_cmd van SIN el filtro: los agentes agregan "| node {{CLAUDE_HOME}}/tools/diff-findings.js" solos.
-     sast_cmd, sca_cmd y secrets_cmd: un solo comando sin pipes (el agente lo ejecuta con diff-findings --run). sast_cmd debe emitir SARIF. "none" desactiva un chequeo. Sin sca_cmd/secrets_cmd se usan los default de sec-review. -->
+     sast_cmd, sca_cmd y secrets_cmd: un solo comando sin pipes (lo ejecuta sec-scan.js, sin shell). sast_cmd debe emitir SARIF. "none" desactiva un chequeo. Sin sca_cmd/secrets_cmd se usan los default de sec-scan.js. -->
 # <Proyecto> (JavaScript / TypeScript)
 
 ## Estructura
@@ -21,6 +21,9 @@ api_test_cmd: npx playwright test --reporter=line --project=api {files}
 a11y_cmd: npx eslint -f @microsoft/eslint-formatter-sarif {files}
 
 ## Proyecto (gated-dev-crew)
+project_type: webapp   # webapp | webapi | webservice | cli | desktop | library | mobile | firmware | game | other
+project_structure: <carpetas o módulos principales y qué hace cada uno>
+project_context: <para qué es, quién lo usa, restricciones>
 platform: web
 a11y: WCAG2.2-AA   # none si el proyecto no lo necesita
 design_tokens: src/styles/tokens.css

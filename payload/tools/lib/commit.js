@@ -45,7 +45,7 @@ const agentIdentity = (cfg) => ({ name: cfg.agent_name, email: cfg.agent_email }
 function dirty(root, paths) {
   const raw = lit(root, ['status', '--porcelain=v1', '-z', '--no-renames', '--untracked-files=all', '--'].concat(paths || [])) || '';
   return raw.split('\0').filter(Boolean).map((e) => ({ code: e.slice(0, 2), file: e.slice(3) }))
-    .filter((e) => !/^\.gdc\/(plan\.json|last\.json|changes\/)/.test(e.file));
+    .filter((e) => !/^\.gdc\/(plan\.json|last\.json|setup\.json|changes\/)/.test(e.file));
 }
 
 function fingerprint(root, task) {

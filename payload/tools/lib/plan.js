@@ -6,6 +6,7 @@
 const fs = require('fs');
 const path = require('path');
 const M = require('./commit-msg');
+const { isManifest } = require('./scan');
 
 const STATUS = ['todo', 'doing', 'done', 'review', 'blocked'];
 const LEVELS = ['low', 'std', 'hard', 'max'];
@@ -40,7 +41,7 @@ function load(root) {
     throw new Error('.gdc/plan.json: JSON inválido (' + e.message + ')');
   }
   if (!p || typeof p !== 'object' || Array.isArray(p)) throw new Error('.gdc/plan.json: se esperaba un objeto');
-  for (const k of ['tasks', 'notes', 'human', 'closed', 'touched', 'api', 'commits']) if (!Array.isArray(p[k])) p[k] = [];
+  for (const k of ['tasks', 'notes', 'human', 'closed', 'touched', 'api', 'commits', 'reviewed']) if (!Array.isArray(p[k])) p[k] = [];
   return p;
 }
 
@@ -82,9 +83,40 @@ function validate(p) {
     if (t.level && !LEVELS.includes(t.level)) out.push(id + ' level: ' + LEVELS.join('|'));
     if (t.surface && !SURFACES.includes(t.surface)) out.push(id + ' surface: ' + SURFACES.join('|'));
     if (t.phase !== undefined && !(Number.isInteger(t.phase) && t.phase > 0)) out.push(id + ' phase: entero ≥1');
-    for (const k of ['files', 'accept', 'changed']) if (t[k] !== undefined && !Array.isArray(t[k])) out.push(id + ' ' + k + ': tiene que ser una lista');
+    for (const k of ['files', 'accept', 'changed', 'deps']) if (t[k] !== undefined && !Array.isArray(t[k])) out.push(id + ' ' + k + ': tiene que ser una lista');
   }
+  for (const t of p.tasks) {
+    for (const d of Array.isArray(t.deps) ? t.deps : []) {
+      const dep = p.tasks.find((x) => x.id === d);
+      if (d === t.id) out.push(t.id + ' deps: se nombra a sí mismo');
+      else if (!dep && !p.closed.includes(d)) out.push(t.id + ' deps: ' + d + ' no está en el plan');
+      else if (dep && phaseOf(dep) > phaseOf(t)) out.push(t.id + ' deps: ' + d + ' es de una fase posterior');
+    }
+  }
+  const loop = cycle(p);
+  if (loop) out.push('deps en círculo: ' + loop.join(' → '));
   return out;
+}
+
+function cycle(p) {
+  const seen = new Map(); // 1 en curso, 2 listo
+  const walk = (id, trail) => {
+    if (seen.get(id) === 2) return null;
+    if (seen.get(id) === 1) return trail.slice(trail.indexOf(id)).concat(id);
+    seen.set(id, 1);
+    const t = p.tasks.find((x) => x.id === id);
+    for (const d of (t && Array.isArray(t.deps) && t.deps) || []) {
+      const c = walk(d, trail.concat(id));
+      if (c) return c;
+    }
+    seen.set(id, 2);
+    return null;
+  };
+  for (const t of p.tasks) {
+    const c = walk(t.id, []);
+    if (c) return c;
+  }
+  return null;
 }
 
 const stripRange = (s) => String(s).trim().replace(/\\/g, '/').replace(/^\.\//, '').replace(/:\d+(?:-\d+)?$/, '');
@@ -93,15 +125,70 @@ const taskPaths = (t) => [...new Set((t.changed && t.changed.length ? t.changed 
 
 const find = (p, id) => p.tasks.find((t) => t.id === id);
 const isOpen = (t) => t.status !== 'blocked';
-const nextTask = (p) => p.tasks.find((t) => t.status === 'doing' || t.status === 'done' || t.status === 'review') || p.tasks.find((t) => !t.status || t.status === 'todo');
+const isTodo = (t) => !t.status || t.status === 'todo';
+const inFlight = (t) => t.status === 'doing' || t.status === 'done' || t.status === 'review';
 const phaseOf = (t) => t.phase || 1;
+
+// ------------------------------------------------------------------ trabajo en paralelo
+const pendingDeps = (p, t) => (t.deps || []).filter((d) => !p.closed.includes(d));
+// Todo lo que el task toca o va a tocar.
+const claimed = (t) => new Set((t.files || []).concat(t.changed || []).map(stripRange).filter(Boolean));
+// Por qué el task `a` no puede ir a la vez que `b`. '' = puede.
+function conflict(a, b) {
+  const fa = claimed(a);
+  const fb = claimed(b);
+  const both = [...fa].find((f) => fb.has(f));
+  if (both) return 'comparte ' + both + ' con ' + b.id;
+  if (!fa.size || !fb.size) return 'sin files: no se sabe si choca con ' + b.id;
+  // Cambiar dependencias reinstala paquetes: afecta a todos los que estén trabajando.
+  const ma = [...fa].find(isManifest);
+  const mb = [...fb].find(isManifest);
+  return ma ? 'cambia dependencias (' + ma + '): va solo' : mb ? b.id + ' cambia dependencias (' + mb + ')' : '';
+}
+// Qué se puede lanzar ahora en la fase actual y qué espera, con su motivo.
+function schedule(p, max) {
+  const cur = openPhase(p);
+  const busy = p.tasks.filter(inFlight);
+  const now = [];
+  const hold = [];
+  for (const t of p.tasks.filter(isTodo)) {
+    if (phaseOf(t) > cur) continue;
+    const deps = pendingDeps(p, t);
+    const other = busy.concat(now).map((o) => [o, conflict(t, o)]).find(([, why]) => why);
+    if (deps.length) hold.push({ t, why: 'depende de ' + deps.join(', ') });
+    else if (other) hold.push({ t, why: other[1] });
+    else if (busy.filter((x) => x.status !== 'review').length + now.length >= max) hold.push({ t, why: 'sin lugar (parallel_max ' + max + ')' });
+    else now.push(t);
+  }
+  return { now, hold };
+}
+// Tandas previstas si todo sale bien: para mostrar el plan.
+function waves(p, max) {
+  const sim = { tasks: p.tasks.filter((t) => t.status !== 'blocked').map((t) => Object.assign({}, t, { status: 'todo' })), closed: p.closed.slice() };
+  const out = [];
+  while (sim.tasks.length && out.length < 200) {
+    const { now } = schedule(sim, max);
+    if (!now.length) break;
+    out.push(now.map((t) => t.id));
+    sim.closed.push(...now.map((t) => t.id));
+    sim.tasks = sim.tasks.filter((t) => !now.includes(t));
+  }
+  return out;
+}
+
+// Fase del trabajo que queda (los bloqueados no cuentan).
+const openPhase = (p) => {
+  const l = p.tasks.filter(isOpen).map(phaseOf);
+  return l.length ? Math.min(...l) : Math.max(1, ...p.tasks.map(phaseOf));
+};
+const canAdvance = (p) => p.tasks.some((t) => t.status === 'doing' || t.status === 'done') || schedule(p, 1).now.length > 0;
 
 // running | waiting | review | blocked | closing
 function state(p) {
   if (p.wait) return 'waiting';
   if (!p.tasks.length) return 'closing';
-  if (p.tasks.some((t) => t.status === 'review')) return 'review';
-  return p.tasks.some(isOpen) ? 'running' : 'blocked';
+  if (canAdvance(p)) return 'running'; // un commit en review o un bloqueo no frenan a los que no dependen de él
+  return p.tasks.some((t) => t.status === 'review') ? 'review' : 'blocked';
 }
 
 function summary(p) {
@@ -115,13 +202,12 @@ function fold(p, t) {
   p.touched = [...new Set(p.touched.concat(taskPaths(t)))];
   if (t.api) p.api.push(t.title);
   p.tasks = p.tasks.filter((x) => x !== t);
-  const nx = nextTask(p);
   const cur = p.phase || 1;
-  if (nx && phaseOf(nx) > cur) {
-    p.phase = phaseOf(nx);
+  if (p.tasks.some(isOpen) && openPhase(p) > cur) {
+    p.phase = openPhase(p);
     return 'FASE ' + cur + '/' + (p.phases || cur) + ' CERRADA';
   }
   return p.tasks.length ? '' : 'SIN TASKS: hacer el cierre del plan';
 }
 
-module.exports = { STATUS, LEVELS, SURFACES, file, lastFile, findRoot, load, save, stringify, validate, stripRange, taskPaths, find, nextTask, phaseOf, state, summary, fold };
+module.exports = { STATUS, LEVELS, SURFACES, file, lastFile, findRoot, load, save, stringify, validate, stripRange, taskPaths, find, inFlight, claimed, pendingDeps, conflict, schedule, waves, openPhase, phaseOf, state, summary, fold };

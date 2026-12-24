@@ -49,7 +49,7 @@ if (has('--help') || has('-h')) {
   --no-settings    No toca settings.json (los hooks y denies no se instalan)
   --no-claude-md   No toca CLAUDE.md
   --no-read-deny   No agrega los deny de Read (lockfiles, node_modules, etc.)
-  --tools          Al terminar, instala opengrep, osv-scanner y gitleaks
+  --tools          Al terminar, instala opengrep, osv-scanner, gitleaks y actionlint
                    (tools/ensure-tools.js; también se puede correr después a mano)`);
   process.exit(0);
 }

@@ -4,7 +4,7 @@
 
 Verifies user-visible behavior: UI flows with Playwright and HTTP/API contracts. Never unit tests (that is [`unit-tester`](unit-tester.md)).
 
-- **Runs**: step d, only with `surface: ui|api|both` (the hook blocks `none`), after `unit-tester PASS`.
+- **Runs**: step d, only with `surface: ui|api|both` (the hook blocks `none`) and types `feat` or `fix`.
 - **Input**: `task_id`, `mode`, `surface`, `changed`, `acceptance`, `a11y`, `e2e_cmd` (UI) and/or `api_test_cmd` (API), optional `base_url`.
 - **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Haiku / low in `run`), max 25 turns.
 
@@ -13,10 +13,11 @@ Verifies user-visible behavior: UI flows with Playwright and HTTP/API contracts.
 | Mode | When | Does |
 |---|---|---|
 | `write+run` | new or changed screen, flow, endpoint or response shape | Writes a few e2e/API tests, runs the affected ones |
-| `run` | re-check, no new visible behavior | Runs affected e2e/API tests; never writes files |
+| `run` | fallback, only if [`verify.js`](../tools/verify.md) cannot run those specs | Runs affected e2e/API tests; never writes files |
 
 ## Environment
 
+- No tests set up yet: [`init.js --e2e`](../tools/init.md#ui-and-api-tests---e2e) prepares them for an app in any language.
 - The app is started and stopped by `webServer` in `playwright.config` (inside the test command). No `webServer` and no `base_url` → `BLOCKED`. It never starts a dev server itself.
 - Token-saving flags: `--reporter=line`, only affected specs or `--grep`, `--only-changed`, `--last-failed` on the re-run, `trace: 'retain-on-failure'` (it reports the trace path, not its content).
 - To explore the live UI it uses `playwright-cli` (writes snapshots to disk) when installed, never Playwright MCP. Reading the component source comes first.

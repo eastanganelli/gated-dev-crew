@@ -55,7 +55,33 @@ const LANGS = [
   },
   { ext: /\.go$/i, decl: [/^\s*func\s+(?:\([^)]*\)\s*)?([A-Za-z_]\w*)\s*[[(]/, /^\s*type\s+([A-Za-z_]\w*)\s+struct/], comment: /^\s*\/\// },
   { ext: /\.rs$/i, decl: [/^\s*(?:pub(?:\([^)]*\))?\s+)?(?:async\s+)?(?:unsafe\s+)?fn\s+([A-Za-z_]\w*)/, /^\s*(?:pub\s+)?(?:struct|enum|trait|impl)\s+([A-Za-z_]\w*)/], comment: /^\s*\/\// },
-  { ext: /\.(java|kt|kts)$/i, decl: [/^\s*(?:(?:public|private|protected|static|final|abstract|override|suspend|open|internal)\s+)+(?:fun\s+)?[\w<>\[\],.?\s]*?\s?([A-Za-z_]\w*)\s*\(/, /^\s*(?:(?:public|private|data|sealed|abstract|open)\s+)*(?:class|interface|object)\s+([A-Za-z_]\w*)/], comment: /^\s*(\/\/|\/\*|\*)/ },
+  {
+    ext: /\.kts?$/i,
+    decl: [/^\s*(?:(?:public|private|protected|internal|abstract|final|open|override|suspend|inline|operator|infix|tailrec|expect|actual)\s+)*fun\s+(?:<[^>]*>\s*)?(?:[\w<>?.]+\.)?`?([A-Za-z_]\w*)`?\s*\(/, /^\s*(?:(?:public|private|internal|data|sealed|abstract|open|enum|inner|value)\s+)*(?:class|interface|object)\s+([A-Za-z_]\w*)/],
+    comment: /^\s*(\/\/|\/\*|\*)/,
+  },
+  { ext: /\.php$/i, decl: [/^\s*(?:(?:public|private|protected|static|final|abstract)\s+)*function\s+&?([A-Za-z_]\w*)\s*\(/, /^\s*(?:(?:final|abstract|readonly)\s+)*(?:class|interface|trait|enum)\s+([A-Za-z_]\w*)/], comment: /^\s*(\/\/|#(?!\[)|\/\*|\*)/ },
+  { ext: /\.(rb|rake)$/i, decl: [/^\s*(?:private\s+|protected\s+)?def\s+(?:self\.)?([A-Za-z_]\w*[?!=]?)/, /^\s*(?:class|module)\s+([A-Z][\w:]*)/], comment: /^\s*#/ },
+  {
+    ext: /\.swift$/i,
+    decl: [/^\s*(?:@\w+(?:\([^)]*\))?\s+)*(?:(?:public|private|fileprivate|internal|open|static|class|final|override|mutating|nonmutating|async|nonisolated)\s+)*func\s+([A-Za-z_]\w*)/, /^\s*(?:@\w+\s+)*(?:(?:public|private|fileprivate|internal|open|final|indirect)\s+)*(?:class|struct|enum|actor|protocol|extension)\s+([A-Za-z_]\w*)/],
+    comment: /^\s*(\/\/|\/\*|\*)/,
+  },
+  { ext: /\.exs?$/i, decl: [/^\s*defp?\s+([a-z_]\w*[?!]?)/, /^\s*defmodule\s+([\w.]+)/], comment: /^\s*#/ },
+  { ext: /\.(scala|sc)$/i, decl: [/^\s*(?:(?:private|protected|override|final|implicit|inline|lazy)(?:\[\w+\])?\s+)*def\s+([A-Za-z_]\w*)/, /^\s*(?:(?:private|final|sealed|abstract|case)\s+)*(?:class|trait|object|enum)\s+([A-Za-z_]\w*)/], comment: /^\s*(\/\/|\/\*|\*)/ },
+  // Resto de los lenguajes: palabras habituales para declarar. Si no aparece ninguna, cuenta el archivo
+  // (loose): mejor permitir un test de más que dejar un lenguaje sin tests.
+  {
+    ext: /\.(sh|bash|zsh|ps1|psm1|lua|zig|gd|r|pl|pm|erl|hs|ml|mli|clj|cljs|jl|nim|cr|groovy|vb|fs|fsx|pas|d|v|sol|m|mm|ino|tcl|f90|ada|adb|cob|asm|s)$/i,
+    loose: true,
+    decl: [
+      /^\s*(?:(?:pub|public|private|protected|static|local|export|inline|async|shared|friend|overrides?|virtual)\s+)*(?:function|func|fun|fn|def|defn-?|sub|proc|procedure|method|let(?:\s+rec)?|class|struct|module|type|contract|macro)\s+([A-Za-z_][\w.:?!-]*)/i,
+      /^([A-Za-z_][\w-]*)\s*\(\)\s*\{/,
+      /^([A-Za-z_.][\w.]*)\s*<-\s*function\b/,
+    ],
+    comment: /^\s*(#|--|\/\/|;|%|'|\/\*|\*|\(\*)/,
+  },
+  { ext: /\.java$/i, decl: [/^\s*(?:(?:public|private|protected|static|final|abstract|override|suspend|open|internal)\s+)+(?:fun\s+)?[\w<>\[\],.?\s]*?\s?([A-Za-z_]\w*)\s*\(/, /^\s*(?:(?:public|private|data|sealed|abstract|open)\s+)*(?:class|interface|object)\s+([A-Za-z_]\w*)/], comment: /^\s*(\/\/|\/\*|\*)/ },
 ];
 
 function langFor(file) {
@@ -137,7 +163,7 @@ function analyze(root, opts) {
       }
       for (const a of addedM) {
         if (declName(lang, a.text)) continue;
-        const n = enclosing(lang, current, a.n);
+        const n = enclosing(lang, current, a.n) || (lang.loose ? path.posix.basename(file) : null);
         if (n && !addedDecl.has(n) && !rec.changedSymbols.includes(n)) {
           rec.changedSymbols.push(n);
           changedSyms.add(n);
@@ -177,7 +203,11 @@ const TEST_RES = [
   { ext: /\.(c|cc|cpp|cxx|h|hpp|ino)$/i, re: /\b(?:TEST|TEST_F|TEST_P|TYPED_TEST|TYPED_TEST_P|TEST_CASE|TEST_CASE_METHOD|SCENARIO|RUN_TEST)\s*\(/g },
   { ext: /\.go$/i, re: /^\s*func\s+Test\w*\s*\(/gm },
   { ext: /\.rs$/i, re: /#\[(?:tokio::)?test\]/g },
-  { ext: /\.(java|kt)$/i, re: /@(?:Test|ParameterizedTest|RepeatedTest)\b/g },
+  { ext: /\.(java|kts?|groovy|scala)$/i, re: /@(?:Test|ParameterizedTest|RepeatedTest)\b/g },
+  { ext: /\.php$/i, re: /(?:\bfunction\s+test\w*\s*\(|^\s*(?:it|test)\s*\(|#\[Test\])/gm },
+  { ext: /\.rb$/i, re: /^\s*(?:it|specify|scenario|test)\s+['"]|^\s*def\s+test_\w+/gm },
+  { ext: /\.swift$/i, re: /\bfunc\s+test\w*\s*\(|@Test\b/g },
+  { ext: /\.exs$/i, re: /^\s*(?:test|property)\s+"/gm },
 ];
 
 function countTests(file, text) {

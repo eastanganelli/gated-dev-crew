@@ -40,8 +40,8 @@ node ~/.claude/tools/ensure-tools.js
 
 | Piece | Destination (`~/.claude/`) |
 |---|---|
-| 8 agents | `agents/` |
-| `/pipeline` skill | `skills/pipeline/` |
+| 9 agents | `agents/` |
+| `/pipeline`, `/gdc-init`, `/gdc-devops` and `/gdc-rules` skills | `skills/pipeline/`, `skills/gdc-init/`, `skills/gdc-devops/`, `skills/gdc-rules/` |
 | `guard.js`, `run.sh` | `hooks/` |
 | Tools and their shared library | `tools/`, `tools/lib/` |
 | Project templates | `tools/templates/` |
@@ -64,14 +64,14 @@ Denies: built-in agents (Explore, Plan, general-purpose…) and reads of lockfil
 - `CLAUDE.md`: your rules are kept; ours live in a block between `<!-- gated-dev-crew:start -->` and `<!-- gated-dev-crew:end -->` that is replaced on reinstall.
 - **Portable paths**: hooks are written as `sh "$HOME/.claude/hooks/run.sh" …` (Linux/macOS) or `node "$HOME/.claude/hooks/guard.js" …`, which works the same in `sh` (macOS/Linux), Git Bash and PowerShell. With `CLAUDE_CONFIG_DIR` it uses `$CLAUDE_CONFIG_DIR/…`. Only `--target` to another folder writes absolute paths (with a warning).
 - Idempotent: reinstalling duplicates nothing. `--uninstall` removes only what was added (including the `env` keys it added).
-- Agents with the same names are replaced (with backup). Files from an older version that no longer exist (for example `qa-test-author`) are removed (with backup).
+- Agents with the same names are replaced (with backup). Files from an older version that no longer exist (for example `sec-review`) are removed (with backup).
 - Installations made under the old name (`shipwright`) are migrated.
 
 ## Reinstalling: what is replaced and what is kept
 
 | Replaced | Kept |
 |---|---|
-| This crew's agents, `skills/pipeline/`, `hooks/guard.js`, `tools/*.js`, `tools/lib/`, `tools/templates/` | Your other agents, skills and hooks |
+| This crew's agents, `skills/pipeline/`, `skills/gdc-init/`, `skills/gdc-devops/`, `skills/gdc-rules/`, `hooks/guard.js`, `tools/*.js`, `tools/lib/`, `tools/templates/` | Your other agents, skills and hooks |
 | The marked block in `~/.claude/CLAUDE.md` | Your rules outside the block |
 | `guard.js` hooks in `settings.json`; its `permissions.deny` rules are added without duplicates | Everything else in `settings.json` |
 | — | Everything in your projects: `.claude/`, `CLAUDE.md`, `.gdc/`, git hooks |
@@ -79,9 +79,11 @@ Denies: built-in agents (Explore, Plan, general-purpose…) and reads of lockfil
 
 **Never edit the installed files** in `~/.claude/agents/` or `~/.claude/tools/`. For global changes edit `payload/` and reinstall; for project changes use the project's files (see [Configuration](configuration.md)).
 
+Your global rules (`~/.claude/gdc.json`) are also kept.
+
 ## After installing, per project
 
-1. Copy the matching [template](tools/templates.md) into the project's `CLAUDE.md` and adjust commands and keys.
+1. Type `/gdc-init`: it finds and tests the project's commands, in any language, and saves them in its `CLAUDE.md` with your approval ([init](tools/init.md)). By hand: copy a [template](tools/templates.md) and adjust it.
 2. Optional, recommended: `node ~/.claude/tools/git-hooks.js install` (see [Git policy](git-policy.md)).
 3. Allow the project's commands in `.claude/settings.json` if you will run unattended (see [Configuration → Permissions](configuration.md#4-permissions)).
 

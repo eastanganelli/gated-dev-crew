@@ -3,10 +3,11 @@
  * plan.js — lee y actualiza .gdc/plan.json sin que el agente tenga que leer ni reescribir el archivo.
  *
  *   node plan.js check                       valida y normaliza un plan recién escrito
- *   node plan.js next                        solo el próximo task abierto (o los datos del cierre)
- *   node plan.js status                      resumen corto
+ *   node plan.js next                        lo que está en curso y lo que se puede lanzar ya, a la vez
+ *                                            (o los datos del cierre). --all: con el detalle de lo que está en curso
+ *   node plan.js status                      tablero: en curso, en review, listos, esperan, bloqueados
  *   node plan.js set T-001 <estado> [k=v…]   estado: todo|doing|done|blocked
- *                                            k: changed files (con coma) accept (con ;) title surface
+ *                                            k: changed files deps (con coma) accept (con ;) title surface
  *                                               level phase api sensitive why
  *   node plan.js add "<título>" [k=v…]       agrega un task (crea el plan si no hay)
  *   node plan.js drop T-001                  descarta un task
@@ -25,6 +26,7 @@ const path = require('path');
 const P = require('./lib/project');
 const L = require('./lib/plan');
 const C = require('./lib/commit');
+const V = require('./lib/verify');
 
 const [cmd, ...args] = process.argv.slice(2);
 const root = P.projectRoot(process.cwd());
@@ -36,7 +38,7 @@ function kv(list, t) {
     const m = /^([a-z]+)=([\s\S]*)$/.exec(a);
     if (!m) throw new Error('se esperaba clave=valor: ' + a);
     const [, k, v] = m;
-    if (['changed', 'files', 'accept'].includes(k)) {
+    if (['changed', 'files', 'accept', 'deps'].includes(k)) {
       const items = k === 'accept' ? v.split(';').map((x) => x.trim()).filter(Boolean) : P.splitList(v);
       // changed acumula entre agentes (código de dev-coder + tests de unit-tester)
       t[k] = k === 'changed' ? [...new Set((t.changed || []).concat(items))] : items;
@@ -78,8 +80,7 @@ function normalize(p) {
     if (!t.status) t.status = 'todo';
   });
   p.phases = Math.max(p.phases || 1, ...p.tasks.map(L.phaseOf));
-  const nx = L.nextTask(p);
-  p.phase = Math.max(p.phase || 1, nx ? L.phaseOf(nx) : 1);
+  p.phase = Math.max(p.phase || 1, L.openPhase(p));
 }
 
 function store(p) {
@@ -97,6 +98,8 @@ function need() {
   }
   return p;
 }
+const maxNow = () => P.parallelMax(P.loadConfig(root));
+const holds = (l) => l.map((h) => h.t.id + ' (' + h.why + ')').join(' · ');
 const task = (p, id) => {
   const t = L.find(p, id);
   if (!t) throw new Error((id || '(sin id)') + (p.closed.includes(id) ? ' ya está cerrado' : ' no está en el plan'));
@@ -109,22 +112,51 @@ const cmds = {
     store(p);
     exclude();
     print('ok ' + L.summary(p));
+    const max = maxNow();
+    const w = L.waves(p, max);
+    if (p.tasks.length > 1) {
+      print('TANDAS (hasta ' + max + ' a la vez): ' + w.map((x) => x.join(' + ')).join(' → '));
+      const { hold } = L.schedule(p, max);
+      if (hold.length) print('ESPERAN: ' + holds(hold));
+    }
   },
   next() {
     const p = need();
     print(L.summary(p));
     if (p.notes.length) print('notas: ' + p.notes.join(' | '));
     if (p.wait) return print('ESPERA: falta el OK del humano al plan');
-    const t = L.nextTask(p);
-    if (t) return print(JSON.stringify(Object.assign({}, t, { pre: undefined })));
+    const show = (t) => print(JSON.stringify(Object.assign({}, t, { pre: undefined })));
+    const busy = p.tasks.filter(L.inFlight);
+    const { now, hold } = L.schedule(p, maxNow());
+    if (busy.length && args.includes('--all')) {
+      print('EN CURSO:');
+      busy.forEach(show);
+    } else if (busy.length) print('EN CURSO: ' + busy.map((t) => t.id + ' ' + t.status).join(' · '));
+    if (now.length) {
+      print(now.length > 1 ? 'LISTOS, lanzar a la vez:' : 'LISTO:');
+      now.forEach(show);
+    }
+    if (hold.length) print('ESPERAN: ' + holds(hold));
+    if (busy.length || now.length) return undefined;
     const bl = p.tasks.filter((x) => x.status === 'blocked');
     if (bl.length) return print('BLOQUEADO: ' + bl.map((x) => x.id + ' ' + x.title + (x.why ? ' (' + x.why + ')' : '')).join(' · '));
-    print('CIERRE base=' + (p.base || 'HEAD') + ' touched=' + JSON.stringify(p.touched) + ' api=' + JSON.stringify(p.api));
+    // Revisión de cierre: una vez, y solo si agrega algo a las que ya se hicieron por task.
+    const seen = V.entry(root, p, V.CLOSE).review || (p.closed.length === 1 && p.reviewed.length === 1);
+    print('CIERRE base=' + (p.base || 'HEAD') + ' touched=' + JSON.stringify(p.touched) + ' api=' + JSON.stringify(p.api) +
+      ' review=' + (!seen && V.hasCode(p.touched, P.loadConfig(root)) ? 'si' : 'no'));
   },
   status() {
     const p = need();
     print(L.summary(p));
-    for (const t of p.tasks) print(t.id + ' ' + t.status + ' ' + t.title + (t.status === 'blocked' && t.why ? ' — ' + t.why : ''));
+    const { now, hold } = L.schedule(p, maxNow());
+    const why = new Map(hold.map((h) => [h.t.id, h.why]));
+    const col = (name, list) => list.length && print(name + ':\n' + list.map((t) => '  ' + t.id + ' ' + t.title + (why.has(t.id) ? ' — ' + why.get(t.id) : t.status === 'blocked' && t.why ? ' — ' + t.why : '')).join('\n'));
+    col('en curso', p.tasks.filter((t) => t.status === 'doing' || t.status === 'done'));
+    col('en review (espera tu OK)', p.tasks.filter((t) => t.status === 'review'));
+    col('listos', now);
+    col('esperan', hold.map((h) => h.t));
+    col('fases siguientes', p.tasks.filter((t) => t.status === 'todo' && !now.includes(t) && !why.has(t.id)));
+    col('bloqueados', p.tasks.filter((t) => t.status === 'blocked'));
     if (p.commits.length) print('commits sugeridos:\n- ' + p.commits.join('\n- '));
     if (p.human.length) print('para vos:\n- ' + p.human.join('\n- '));
   },
@@ -152,7 +184,7 @@ const cmds = {
     print('ok ' + t.id + ' ' + st);
   },
   add() {
-    const p = L.load(root) || { title: args[0], tasks: [], notes: [], human: [], closed: [], touched: [], api: [], commits: [] };
+    const p = L.load(root) || { title: args[0], tasks: [], notes: [], human: [], closed: [], touched: [], api: [], commits: [], reviewed: [] };
     const n = Math.max(0, ...p.closed.concat(p.tasks.map((t) => t.id)).map((i) => parseInt(String(i).slice(2), 10) || 0)) + 1;
     const t = { id: 'T-' + String(n).padStart(3, '0'), title: args[0], status: 'todo', phase: p.phase || 1 };
     kv(args.slice(1), t);
@@ -165,8 +197,10 @@ const cmds = {
     const p = need();
     const t = task(p, args[0]);
     p.tasks = p.tasks.filter((x) => x !== t);
+    const free = p.tasks.filter((x) => (x.deps || []).includes(t.id));
+    free.forEach((x) => { x.deps = x.deps.filter((d) => d !== t.id); });
     store(p);
-    print('ok ' + t.id + ' descartado');
+    print('ok ' + t.id + ' descartado' + (free.length ? '; dependían de él: ' + free.map((x) => x.id).join(', ') : ''));
   },
   note() {
     const p = need();
@@ -200,6 +234,7 @@ const cmds = {
     if (p.human.length) print('para vos:\n- ' + p.human.join('\n- '));
     fs.writeFileSync(L.lastFile(root), JSON.stringify({ id: p.id, title: p.title, tasks: p.closed.length, commits: p.commits, human: p.human, at: new Date().toISOString() }) + '\n');
     fs.unlinkSync(L.file(root));
+    V.forget(root, p);
     fs.rmSync(path.join(root, '.gdc', 'changes'), { recursive: true, force: true });
     print('ok ' + p.id + ' cerrado');
   },
@@ -218,7 +253,7 @@ const cmds = {
     if (!/^\|\s*id\s*\|\s*fase\s*\|/m.test(txt)) throw new Error('.gdc/plan.md no es un plan del Tech Leader');
     const type = { 'new-fn': 'feat', behavior: 'feat', fix: 'fix', refactor: 'refactor', config: 'chore', style: 'style', docs: 'docs' };
     const list = (s) => P.splitList(s);
-    const p = { title: ((/^#\s*Plan\s+[^:]*:\s*(.+)$/m.exec(txt) || [])[1] || 'plan migrado').trim(), tasks: [], notes: [], human: [], closed: [], touched: [], api: [], commits: [] };
+    const p = { title: ((/^#\s*Plan\s+[^:]*:\s*(.+)$/m.exec(txt) || [])[1] || 'plan migrado').trim(), tasks: [], notes: [], human: [], closed: [], touched: [], api: [], commits: [], reviewed: [] };
     for (const line of txt.split(/\r?\n/)) {
       const c = line.split('|').map((x) => x.trim());
       if (c.length < 12 || !/^T-\d+$/.test(c[1])) continue;

@@ -77,6 +77,8 @@ function runClaude(prompt) {
     stdio: ['pipe', 'inherit', 'inherit'],
     shell: process.platform === 'win32',
     encoding: 'utf8',
+    // Claude Code corta a los 10 min lo que siga en segundo plano: un task largo quedaría por la mitad.
+    env: Object.assign({ CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '3600000' }, process.env),
   });
   if (r.error) return { ok: false, why: 'no se pudo ejecutar ' + cmd + ' (' + r.error.code + ')' };
   return { ok: r.status === 0, why: 'claude salió con código ' + r.status };
@@ -119,6 +121,12 @@ function main() {
   }
   if (!task && !plan) {
     console.error('No hay plan en ' + ROOT + '. Uso: node gdc-run.js "<tarea>"');
+    return 2;
+  }
+
+  const missing = P.unknown(P.loadConfig(ROOT));
+  if (missing.length) {
+    console.error('Falta contar qué es el proyecto (' + missing.join(', ') + ') y acá no hay a quién preguntarle. Primero, en Claude Code: /gdc-init');
     return 2;
   }
 

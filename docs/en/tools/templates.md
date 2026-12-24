@@ -2,6 +2,8 @@
 
 **English** · [Español](../../es/tools/templates.md) · [Tools](README.md)
 
+To set up a project, start with `/gdc-init` ([init](init.md)): it works in any language. The templates are a reference for doing it by hand, with more notes per stack.
+
 `~/.claude/tools/templates/` has a project `CLAUDE.md` per stack. Copy the "Comandos (gated-dev-crew)" and "Proyecto (gated-dev-crew)" sections into the root `CLAUDE.md` of your project and adjust them.
 
 | Stack | File | Unit | e2e / API | Coverage | Accessibility |
@@ -17,4 +19,4 @@ Each template sets `platform`, `a11y` and `commit_policy: gated`, and ends with 
 
 `settings.env.example.json` lists every environment variable with its default.
 
-Rules: commands run from the repo root; `{files}` is replaced by the affected files; do not add the `diff-findings` filter yourself; `sast_cmd`, `sca_cmd` and `secrets_cmd` are single commands with no pipes; `none` disables a check.
+Rules: commands run from the repo root, or inside the folder in `key[folder]`; `{files}` is replaced by the affected files; do not add the `diff-findings` filter yourself; `sast_cmd`, `sca_cmd` and `secrets_cmd` are single commands with no pipes; `none` disables a check.

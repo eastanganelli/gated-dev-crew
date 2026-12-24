@@ -4,6 +4,7 @@
 
 ## Using it
 
+- [Changelog](changelog.md) — what changed and how to upgrade
 - [Installation](installation.md) — options, what gets installed, backups, uninstall
 - [Workflow](workflow.md) — the pipeline, the plan (`.gdc/plan.json`), phases, unattended runs
 - [Configuration](configuration.md) — project commands and keys, environment variables, permissions, models
@@ -11,11 +12,11 @@
 
 ## Reference
 
-- [Agents](agents/README.md) — tech-leader, dev-coder, unit-tester, qa, ui-designer, debugger, sec-review, documenter
-- [Tools](tools/README.md) — ensure-tools, diff-findings, change-detect, test-budget, changed-coverage, plan, commit, git-hooks, gdc-run, usage-report, templates
+- [Agents](agents/README.md) — tech-leader, dev-coder, unit-tester, qa, ui-designer, debugger, code-reviewer, documenter, devops
+- [Tools](tools/README.md) — ensure-tools, init, rules, pipeline, diff-findings, change-detect, test-budget, changed-coverage, plan, verify, sec-scan, commit, git-hooks, gdc-run, usage-report, templates
 - [Hooks](hooks.md) — `guard.js`
-- [Harness](harness.md) — code-driven orchestrator
 
 ## Working on the repo
 
 - [Contributing](contributing.md)
+- [Benchmark](benchmark.md) — quality, cost and time on fixed tasks

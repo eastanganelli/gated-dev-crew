@@ -16,7 +16,7 @@ kind: code — new: parse,Foo — changed: run — unit: write+run (budget 9) �
 |---|---|
 | `kind` | `none`, `format` (solo espacios), `docs`, `config`, `tests`, `ui`, `code` |
 | `new` / `changed` | Funciones, métodos y clases agregados / modificados (firma o cuerpo) |
-| `unit` | `write+run` solo con símbolos nuevos o modificados; `run` si hay código pero ningún símbolo cambió; `skip` si no hay código |
+| `unit` | `write+run` solo con símbolos nuevos o modificados; `run` si hay código pero ningún símbolo cambió (sin tests nuevos: los existentes los corre [`verify.js`](verify.md)); `skip` si no hay código |
 | `budget` | `test_budget_per_symbol` × símbolos, mínimo 1, máximo `test_budget_max` (3 y 10 por defecto) |
 | `surface` | Sugerencia: `ui` (archivos de `ui_globs`), `api` (código bajo `routes`, `controllers`, `api`, `handlers`…), `both`, `none` |
 
@@ -26,7 +26,7 @@ kind: code — new: parse,Foo — changed: run — unit: write+run (budget 9) �
 
 - Lee `git diff --unified=0` más los archivos sin seguimiento.
 - Ignora las líneas que solo cambiaron espacios y las líneas de comentario.
-- Encuentra declaraciones con regex por lenguaje: JS/TS (también Vue/Svelte), C#, C/C++ (incluye `Clase::metodo`, `IRAM_ATTR`), Dart, Python, Go, Rust, Java/Kotlin.
+- Encuentra declaraciones con regex por lenguaje: JS/TS (también Vue/Svelte), C#, C/C++ (incluye `Clase::metodo`, `IRAM_ATTR`), Dart, Python, Go, Rust, Java, Kotlin, Scala, PHP, Ruby, Swift y Elixir. En Shell, PowerShell, Lua, Zig, R, Haskell y otros busca las palabras habituales (`function`, `def`, `fn`, `class`…) y, si no encuentra ninguna, cuenta el archivo como un cambio: mejor permitir un test de más que dejar un lenguaje sin tests.
 - Una línea cambiada que no es declaración se atribuye a la declaración más cercana hacia arriba en el archivo actual (la función que la contiene).
 - Una declaración que está en las líneas quitadas y en las agregadas es "modificada"; solo en las agregadas, "nueva".
 

@@ -15,7 +15,7 @@ node ~/.claude/tools/commit.js --lint "<title>"    # validate a title
 | `OK T-001 <sha> <title> — <author>` | 0 | Committed; the task leaves the plan |
 | `REVIEW T-001 …` | 3 | Large or critical: waiting for you to type `aprobar T-001` |
 | `SUGERIDO T-001: <title>` | 0 | `human-only`: nothing committed, listed at the end |
-| `ERROR: …` | 2 | Bad title, task not `done`, git or a project hook rejected it |
+| `ERROR: …` | 2 | Bad title, task not `done`, not verified or changed since [`verify.js`](verify.md) passed, git or a project hook rejected it |
 
 - Commits only the task's files (`changed`). Anything else you had modified or staged stays as it was.
 - Your project's own `pre-commit` hooks run as usual. If they reject, the index is restored.
