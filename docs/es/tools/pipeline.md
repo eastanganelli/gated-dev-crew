@@ -6,7 +6,7 @@ Arma, revisa y corre los pipelines del proyecto: uno local con Docker Compose, G
 
 ```bash
 node ~/.claude/tools/pipeline.js                       # muestra qué armaría; no escribe nada
-node ~/.claude/tools/pipeline.js --write --local       # compilar en un contenedor Linux y recibir el binario
+node ~/.claude/tools/pipeline.js --write --local       # npm run compile, debug, release… y compilar en contenedor
 node ~/.claude/tools/pipeline.js --write --github      # lo crea (también --gitlab, --azure; varias a la vez)
 node ~/.claude/tools/pipeline.js --check               # seguridad, versiones sin fijar, diferencias con el CLAUDE.md
 node ~/.claude/tools/pipeline.js --run                 # corre la CI en tu máquina, en el contenedor de la nube
@@ -14,9 +14,67 @@ node ~/.claude/tools/pipeline.js --run api test        # un proyecto, un paso
 node ~/.claude/tools/pipeline.js --run api setup release   # compila el entregable; queda en ci/out/
 ```
 
+## Atajos: `npm run compile`
+
+`--local` crea `ci/run.cjs`, un lanzador con todo lo que el proyecto sabe hacer, para no escribir nunca `cmake …`, `dotnet …` ni `docker compose …`:
+
+```bash
+npm run compile          # compila en tu máquina
+npm run test
+npm run debug            # depura con la herramienta de su lenguaje
+npm run release          # compila lo que entregás
+npm run docker:compile   # compila en un contenedor Linux y deja el resultado en ci/out/
+npm run docker:test
+npm run docker:debug     # depura dentro del contenedor; se cierra al salir del depurador
+```
+
+- Sirven **en cualquier lenguaje**, igual en Windows, macOS y Linux. Necesitan Node, que ya usan los hooks de Claude Code; no hay nada que instalar.
+- Aparecen solo los que tienen sentido en el proyecto. `node ci/run.cjs` los muestra todos.
+- Con varios proyectos en el repo: `npm run compile -- api`. Sin nombre, todos.
+- Los comandos salen del `CLAUDE.md`. Si uno cambia ahí, `--check` lo dice.
+
+### `npm run debug`, en cada lenguaje
+
+Usa el depurador del lenguaje de cada proyecto, y al arrancar dice cómo seguir:
+
+| Lenguaje | Qué abre |
+|---|---|
+| Python | pdb, en la terminal |
+| Node, Deno | El inspector, a la espera de Chrome o de tu editor |
+| Interfaces web (Vite, Next…) | El servidor de desarrollo; los puntos de corte van en el navegador |
+| .NET | La app con símbolos, para asociarla desde Visual Studio o VS Code |
+| Java, Kotlin, Spring | Espera al depurador en el puerto 5005 |
+| Android, Flutter, Dart | La versión de depuración, con sus DevTools o Android Studio |
+| C, C++, Rust | gdb o lldb si tenés alguno; si no, dice qué archivo abrir |
+| Swift | lldb |
+| PHP, Ruby, Elixir | Xdebug, rdbg, IEx |
+| ESP32 y otras placas | `pio debug` u OpenOCD, con una sonda de depuración |
+
+`npm run docker:debug` existe para Python, Ruby, Node, Deno, Java con Maven, C, C++ y Rust; en los demás, lo puede crear `devops`.
+
+Se puede cambiar: `debug_cmd` en el `CLAUDE.md`, uno por carpeta si hay varios (`debug_cmd[api]`). Si no sabe cómo se depura un proyecto, lo dice y no crea el atajo.
+
+### Cambiar lo que ejecuta un atajo
+
+Cada atajo es un nombre y un comando, en `scripts` del `package.json`. Se pueden cambiar los dos, y [`devops`](../agents/devops.md) lo hace cuando se lo pedís ("que `docker:debug` abra el servidor y no el cliente"). A mano:
+
+```bash
+node ~/.claude/tools/pipeline.js --script "docker:debug=node ci/run.cjs docker:debug app servidor"
+node ~/.claude/tools/pipeline.js --script "flash=node ci/flash.cjs"   # uno nuevo
+node ~/.claude/tools/pipeline.js --script "flash="                    # borrarlo
+```
+
+Lo que cambies se conserva al regenerar los archivos. Si lo que está mal es el comando de compilar o probar, cambialo en el `CLAUDE.md`: lo siguen todos los atajos y la CI.
+
+### Si el proyecto ya es Node
+
+Su `package.json` sigue siendo suyo: no cambian sus scripts ni sus dependencias. Los atajos se suman con el prefijo `local:`, para no chocar con los tuyos: `npm run local:compile`, `npm run local:docker:compile`. Si un nombre `local:` ya está usado, queda como está.
+
+Si no es Node, se crea en la raíz un `package.json` que solo tiene los atajos. No lleva dependencias, no hace falta `npm install`, y el equipo no confunde el proyecto con uno Node. En un proyecto Deno no se crea: usá `node ci/run.cjs compile`.
+
 ## Pipeline local: `--local`
 
-Crea `ci/compose.yaml`, que compila el proyecto en un contenedor Linux y deja el resultado en tu máquina. Desde ahí solo necesita Docker, no esta tool:
+Detrás de `npm run docker:compile` está `ci/compose.yaml`, que compila el proyecto en un contenedor Linux y deja el resultado en tu máquina. También sirve a mano, solo con Docker:
 
 ```bash
 docker compose -f ci/compose.yaml run --rm app                    # compila; el resultado queda en ci/out/app/
@@ -31,7 +89,7 @@ docker compose -f ci/compose.yaml run --rm app setup build test   # otros pasos
 
 ## Servicios: `ci/services.yaml`
 
-Solo una `webapp`, `webapi` o `webservice` queda andando, en cualquier lenguaje. Si [`project_type`](../configuration.md#claves-del-proyecto) dice que lo es, `--local` crea también `ci/services.yaml`, separado del que compila:
+Solo una `webapp`, `webapi` o `webservice` queda andando, en cualquier lenguaje. Si [`project_type`](../configuration.md#claves-del-proyecto) dice que lo es, `--local` crea también `ci/services.yaml`, separado del que compila. Los atajos son `npm run docker:up`, `docker:logs` y `docker:down`; a mano:
 
 ```bash
 docker compose -f ci/services.yaml up -d      # compilar y dejarlo andando
@@ -56,6 +114,7 @@ El archivo de cada plataforma solo dice cuándo correr, en qué imagen y qué gu
 |---|---|
 | `ci/ci.sh` | Los pasos de cada proyecto: `setup`, `lint`, `build`, `test`, `release`. Sus líneas `# gdc-ci` recuerdan la imagen y los entregables |
 | `.github/workflows/ci.yml`, `.gitlab-ci.yml`, `azure-pipelines.yml` | Un job por proyecto, en cada PR y en la rama principal. Con un tag `v*`, también los entregables |
+| `ci/run.cjs`, `package.json` | Los [atajos](#atajos-npm-run-compile) |
 | `ci/compose.yaml` | El pipeline local: compila y se cierra |
 | `ci/services.yaml` | Los servicios, que quedan andando |
 | `.github/dependabot.yml` | Actualiza cada semana las acciones fijadas, si no tenías uno |

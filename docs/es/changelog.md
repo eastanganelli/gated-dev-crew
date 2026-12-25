@@ -2,6 +2,17 @@
 
 [English](../en/changelog.md) · **Español** · [Índice](README.md)
 
+## 3.1.0
+
+- **Un comando corto para todo en tu máquina**: `npm run compile`, `test`, `debug`, `release` y `docker:compile`, en cualquier lenguaje. Los crea [`pipeline.js --local`](tools/pipeline.md#atajos-npm-run-compile), en `ci/run.cjs`.
+- En un proyecto Node llevan el prefijo `local:`, y no se tocan sus scripts.
+- `npm run docker:debug` depura dentro del contenedor, que se cierra al salir.
+- Lo que ejecuta cada atajo se puede cambiar (`pipeline.js --script`), y se conserva al regenerar.
+- `npm run debug` usa el depurador del lenguaje de cada proyecto, y dice cómo conectarse.
+- Un proyecto al que le falta la imagen (Flutter, por ejemplo) también recibe sus atajos, sin los de contenedor.
+
+Para tenerlos en un proyecto que ya tenía pipeline local: `node ~/.claude/tools/pipeline.js --write --local --force`.
+
 ## 3.0.0
 
 ### Nuevo

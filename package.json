@@ -1,6 +1,6 @@
 {
   "name": "gated-dev-crew",
-  "version": "3.0.0",
+  "version": "3.1.0",
   "description": "Gated Dev Crew: equipo de subagentes para Claude Code. Plan, varios desarrolladores en paralelo, tests, UI y API, revisión y docs, en cualquier lenguaje; nada se commitea sin verificar, y los cambios grandes llevan tu OK y tu nombre.",
   "bin": {
     "gated-dev-crew": "install.js"

@@ -23,6 +23,6 @@ All tools live in `~/.claude/tools/` after installing. They are Node scripts wit
 | [`usage-report.js`](usage-report.md) | Tokens and estimated cost per agent and model | You |
 | [Templates](templates.md) | Project `CLAUDE.md` per stack | You |
 
-Shared code lives in `tools/lib/`: `project.js` (project config, globs, diff), `changes.js` (symbols and test counting), `plan.js`, `verify.js`, `commit.js`, `commit-msg.js`, `git-policy.js` (command analysis), `scan.js` (security tools), `proc.js` (processes with a time limit), `coverage.js` (coverage readers), `detect.js` (languages), `ops.js` (dependencies, debug, release and image per language), `setup.js` (command proposal), `pipeline.js` (CI) and `rules.js` (global and project rules). `guard.js` uses the same library.
+Shared code lives in `tools/lib/`: `project.js` (project config, globs, diff), `changes.js` (symbols and test counting), `plan.js`, `verify.js`, `commit.js`, `commit-msg.js`, `git-policy.js` (command analysis), `scan.js` (security tools), `proc.js` (processes with a time limit), `coverage.js` (coverage readers), `detect.js` (languages), `ops.js` (dependencies, debug, release and image per language), `setup.js` (command proposal), `runner.js` (shortcuts), `pipeline.js` (CI) and `rules.js` (global and project rules). `guard.js` uses the same library.
 
 Every script prints its usage with `--help`.

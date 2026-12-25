@@ -10,6 +10,7 @@ const fs = require('fs');
 const path = require('path');
 const { spawnSync } = require('child_process');
 const { ops } = require('./ops');
+const { isShortcuts } = require('./runner');
 
 const WIN = process.platform === 'win32';
 const SKIP = /(^|\/)(node_modules|vendor|third_party|\.git|\.hg|\.gdc|\.claude|\.venv|venv|env|\.tox|dist|build|out|target|bin|obj|Library|Temp|Pods|\.dart_tool|\.pio|\.gradle|\.next|\.nuxt|coverage|__pycache__|deps|_build|\.build|DerivedData)(\/|$)/;
@@ -46,6 +47,10 @@ function have(bin) {
 const q = (s) => {
   if (/["'`$%!\r\n]/.test(s) || s.startsWith('-')) throw new Error('nombre raro: ' + JSON.stringify(s));
   return /[^\w./\\:-]/.test(s) ? '"' + s + '"' : s;
+};
+
+const onlyShortcuts = (root, f) => {
+  try { return isShortcuts(JSON.parse(fs.readFileSync(path.join(root, f), 'utf8')), 'gated-dev-crew'); } catch (e) { return false; }
 };
 
 // Vista de una carpeta para los detectores.
@@ -418,6 +423,7 @@ function detect(root) {
     for (const f of all) {
       const m = d.marks.exec(f);
       if (!m) continue;
+      if (d.stack === 'js' && onlyShortcuts(root, f)) continue; // package.json con los atajos de ci/run.cjs
       let dir = path.posix.dirname(f.slice(0, m.index) + m[0].replace(/\/$/, ''));
       for (let i = 1; i < (d.up || 1); i++) if (/ProjectSettings$/.test(dir)) dir = path.posix.dirname(dir);
       dir = dir.replace(/(^|\/)[^/]+\.xcodeproj$/, '').replace(/^\.$/, '');

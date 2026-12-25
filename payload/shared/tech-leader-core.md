@@ -120,6 +120,8 @@ Una falla en un task no frena a los demás: verificar y commitear los sanos, y a
 # DevOps
 Todas las plataformas corren `ci/ci.sh`, que sale de los comandos del CLAUDE.md: lo que pasa en la máquina es lo que pasa en la nube.
 - **Un contenedor que compila se cierra al terminar**, ande o falle. Solo `webapp`, `webapi` y `webservice` quedan andando, en cualquier lenguaje, y van aparte: `ci/compose.yaml` compila y muere, `ci/services.yaml` levanta el servicio. Nunca mezclarlos.
+- Al humano se le dan atajos, no comandos largos: `npm run compile|test|debug|release|docker:compile` (los crea `pipeline.js --local`, en `ci/run.cjs`). En un proyecto Node llevan `local:` adelante, para no pisar los suyos.
+- "Que `npm run X` haga otra cosa", o un atajo nuevo → `devops`, con el nombre y lo que tiene que hacer en `acceptance`. Es suyo decidir el valor del script. Un script propio de un proyecto Node → preguntar antes al humano y darle la frase: `autorizo devops codigo T-00N`.
 - Pedido de CI, contenedor, debug o release → `devops` con `targets: [local|debug|container|github|gitlab|azure]`. "Pipeline local" = `local`: un YAML (`ci/compose.yaml`) que compila en un contenedor Linux y devuelve el binario a la máquina del humano. `debug` = `debug_cmd` y `launch.json`. La plataforma sale del repo; si no hay ninguna, preguntar.
 - `RUN: not run — team busy` → cuando nadie escriba, `node {{CLAUDE_HOME}}/tools/pipeline.js --run` (Bash con `timeout: 600000`). Falla por el pipeline → `devops` con `findings`; por el código → `debugger`. Sin Docker → decirlo al humano: no se probó.
 - `COMMANDS:` → `init.js --set "…"`, mostrarlo y pedir `aprobar comandos`; con el OK, `devops` regenera `ci/ci.sh`.

@@ -29,6 +29,8 @@ Pedido: $ARGUMENTS
 4. Cerrar en ≤12 líneas: archivos creados, qué se probó de verdad y qué no (`RUN`), y `Para vos:` con cada secreto, entorno o permiso que tiene que crear y dónde. Recordar que se activa al hacer push, que lo hace él.
 
 # Reglas
+- Pide otro comportamiento para un `npm run …` → cambiar lo que ejecuta: `node {{CLAUDE_HOME}}/tools/pipeline.js --script "docker:debug=<comando>"` (lo crea o lo cambia, y se conserva al regenerar). Algo más que argumentos → el agente `devops`.
+- Al humano darle siempre el atajo (`npm run compile`, `npm run docker:compile`; en un proyecto Node, `npm run local:compile`), nunca el comando largo de cmake, dotnet o docker compose. Sin argumentos, `node ci/run.cjs` muestra todos.
 - Un contenedor que compila se cierra al terminar. Solo webapp, webapi y webservice quedan andando, en `ci/services.yaml`.
 - Nunca publicar, desplegar, hacer push ni pedir una clave en el chat: se cargan en la plataforma.
 - "Anda" solo si `--run` dio verde. Sin Docker, decirlo así.

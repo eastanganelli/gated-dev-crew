@@ -602,6 +602,17 @@ function scopedWrite(p) {
   if (type === 'documenter') return;
   if (type === 'code-reviewer') deny('no edita archivos');
   if (type === 'devops') {
+    // Del package.json de la raíz, solo "scripts": ahí viven los atajos (npm run …).
+    const R = rel === 'package.json' && lib('runner');
+    if (R) {
+      let before = null;
+      try { before = fs.readFileSync(abs, 'utf8'); } catch (e) { /* nuevo */ }
+      const edits = ti.edits || (ti.old_string !== undefined ? [ti] : null);
+      const after = edits ? edits.reduce((t, e) => (e.replace_all ? t.split(e.old_string).join(e.new_string) : t.replace(e.old_string, () => e.new_string)), before || '') : String(ti.content || '');
+      const bad = R.checkScripts(before, after, 'gated-dev-crew');
+      if (bad) deny(bad);
+      return;
+    }
     if (!ctx.P.matchAny(rel, ctx.cfg.ops_globs)) deny('solo edita pipelines, contenedores y comandos locales (ops_globs). Código: HANDOFF a dev-coder');
     return;
   }
@@ -791,7 +802,7 @@ const modes = {
       if (w.length) block('BLOQUEADO (equipo): verify.js necesita el código quieto y está trabajando ' + w.map(who).join(', ') + '. Esperar el aviso y verificar la tanda junta.');
     }
     // --run prueba lo que hay en la carpeta: con otro escribiendo código, daría fallas que no son de nadie.
-    if (p.tool_name === 'Bash' && /\btools[\\/]+pipeline\.js\b.*\s--run\b|\bci[\\/](compose|services)\.yaml\b.*\s(run|up)\b/.test(String((p.tool_input || {}).command || ''))) {
+    if (p.tool_name === 'Bash' && /\btools[\\/]+pipeline\.js\b.*\s--run\b|\bci[\\/](compose|services)\.yaml\b.*\s(run|up)\b|(\bci[\\/]run\.cjs\s+|\brun\s+(local:)?)docker:(compile|test|debug|up)\b/.test(String((p.tool_input || {}).command || ''))) {
       const w = working(p, p.agent_id).filter((v) => teamKind(v) !== 'read');
       if (w.length) block('BLOQUEADO (equipo): probar el pipeline necesita el código quieto y está trabajando ' + w.map(who).join(', ') + '. ' + (isMainThread(p) ? 'Esperar el aviso.' : 'Terminar el resto y reportar "RUN: not run — team busy"; lo corre el orquestador.'));
     }

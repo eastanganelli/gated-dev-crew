@@ -12,7 +12,7 @@ Arma y repara cómo se compila, depura, prueba y entrega el proyecto: pipelines 
 
 | `targets` | Resultado |
 |---|---|
-| `local` | Un YAML que compila en un contenedor Linux y devuelve el binario a tu máquina ([cómo funciona](../tools/pipeline.md#pipeline-local---local)) |
+| `local` | Atajos para tu máquina, `npm run compile`, `debug`, `release`… ([cuáles](../tools/pipeline.md#atajos-npm-run-compile)), y un YAML que compila en un contenedor Linux y devuelve el binario a tu máquina ([cómo funciona](../tools/pipeline.md#pipeline-local---local)) |
 | `debug` | `debug_cmd` y `release_cmd`, `.vscode/launch.json` y `tasks.json`, tareas de Makefile/justfile/Taskfile |
 | `container` | `Dockerfile` en etapas, `.dockerignore`, `compose.yaml` para los servicios locales |
 | `github`, `gitlab`, `azure` | El pipeline de la plataforma, generado por [`pipeline.js`](../tools/pipeline.md) y completado a mano donde haga falta: bases de datos, matrices, firma, publicación |
@@ -30,6 +30,7 @@ Con un pipeline en rojo, primero reproduce la falla en tu máquina y después ha
 ## Límites (aplicados)
 
 - **Nunca publica ni despliega.** El hook bloquea `docker push`, `npm publish`, `kubectl apply`, `terraform apply`, `az … deploy` y similares, a él y a todos los agentes. Escribe el paso; lo corrés vos.
+- Crea los atajos `npm run` y decide qué ejecuta cada uno. Del `package.json` cambia solo `scripts`, y en un proyecto Node, nunca los que el proyecto ya tenía.
 - Escribe solo sus archivos (`ops_globs`): pipelines, contenedores, `ci/`, `.vscode/launch.json` y archivos de tareas. Nunca código del producto, tests ni docs.
 - **Un contenedor que compila siempre se cierra.** Solo una `webapp`, `webapi` o `webservice` queda andando, en su propio archivo ([servicios](../tools/pipeline.md#servicios-ciservicesyaml)).
 - Nunca escribe secretos: los nombra y te dice dónde crearlos. Para entrar a la nube prefiere OIDC antes que claves de larga duración.

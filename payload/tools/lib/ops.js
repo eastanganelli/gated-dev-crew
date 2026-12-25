@@ -6,6 +6,7 @@
  *   cmds     setup_cmd (dependencias), debug_cmd (depurar en tu máquina), release_cmd (compilar para entregar)
  *   out      lo que deja release_cmd, relativo a la carpeta del proyecto. "bin:<carpeta>" = los ejecutables y
  *            bibliotecas que haya ahí, en sus subcarpetas y sin los de los tests; "bin:." = los que se crearon en esta corrida
+ *   debugDir donde deja debug_cmd un ejecutable con símbolos, si solo compila
  *   native   { cmake?: versión mínima } si el resultado depende de la glibc del sistema donde se compila
  *   image    imagen de contenedor para CI · runner 'macos' | 'windows' si no puede correr en un contenedor Linux
  *   ask      por qué no hay imagen, para preguntarla
@@ -56,7 +57,8 @@ const OPS = {
     }
     o.locks = ['package-lock.json', 'npm-shrinkwrap.json', 'pnpm-lock.yaml', 'yarn.lock', 'bun.lock'];
     const entry = /^node\s+([\w./-]+\.[cm]?js)\s*$/.exec(s.start || '');
-    if (s.debug) o.cmds.debug_cmd = run + 'debug';
+    const dbg = ['debug', 'start:debug', 'dev:debug'].find((k) => s[k]);
+    if (dbg) o.cmds.debug_cmd = run + dbg;
     else if (entry) o.cmds.debug_cmd = 'node --inspect-brk ' + entry[1];
     else if (s.dev || s.start) o.cmds.debug_cmd = run + (s.dev ? 'dev' : 'start');
     if (s.build) {
@@ -67,7 +69,7 @@ const OPS = {
     return o;
   },
 
-  deno: () => ({ cmds: { setup_cmd: 'deno install' }, image: 'denoland/deno:debian', env: { DENO_DIR: 'deno' }, locks: ['deno.lock'] }),
+  deno: (c) => ({ cmds: Object.assign({ setup_cmd: 'deno install' }, ['main.ts', 'main.js', 'mod.ts'].filter(c.has).slice(0, 1).reduce((o, f) => ({ debug_cmd: 'deno run -A --inspect-brk ' + f }), {})), image: 'denoland/deno:debian', env: { DENO_DIR: 'deno' }, locks: ['deno.lock'] }),
 
   dotnet(c, r, q) {
     const proj = c.find(/\.(cs|fs|vb)proj$/i);
@@ -132,7 +134,8 @@ const OPS = {
     const o = { cmds: { setup_cmd: 'cargo fetch' + lock }, notes: [], image: 'rust:' + (num(ch) && !/nightly/.test(ch) ? num(ch) : '1'), env: { CARGO_HOME: 'cargo' }, locks: ['Cargo.lock'], lintPre: ['rustup component add clippy'], native: {} };
     if (/nightly/.test(ch)) o.notes.push('rust-toolchain pide nightly: rustup lo baja en cada corrida; se puede evitar con una imagen propia');
     if (name && c.has('src/main.rs')) {
-      o.cmds.debug_cmd = 'cargo build && rust-gdb target/debug/' + name;
+      o.cmds.debug_cmd = 'cargo build';
+      o.debugDir = 'target/debug';
       o.cmds.release_cmd = 'cargo build --release' + lock;
       o.out = 'target/release/' + name;
     }
@@ -150,6 +153,7 @@ const OPS = {
       o.vm = true;
       o.ask = 'no hay una imagen oficial con el SDK de Android. En GitHub y Azure no hace falta: su máquina virtual ya lo trae. Para GitLab o correrlo en tu máquina, ¿qué imagen usás?';
       o.cmds.release_cmd = cmd + 'assembleRelease';
+      o.cmds.debug_cmd = cmd + 'installDebug';
       o.out = 'app/build/outputs/apk/release/*.apk';
       o.notes.push('el APK de release sale sin firmar: la clave va en los secretos de la plataforma, nunca en el repo');
       return o;
@@ -186,17 +190,19 @@ const OPS = {
     const g = c.read('Gemfile');
     const o = { cmds: { setup_cmd: 'bundle install' }, image: 'ruby:' + (minor(c.read('.ruby-version')) || minor(pinned((/^\s*ruby\s+["']([^"']+)/m.exec(g) || [])[1])) || V.ruby), env: { BUNDLE_PATH: 'bundle' }, locks: ['Gemfile.lock'] };
     if (r.serve) o.cmds.debug_cmd = /^\s*gem\s+["']debug["']/m.test(g) ? 'bundle exec rdbg -c -- ' + r.serve.cmd : r.serve.cmd;
+    const rb = ['main.rb', 'app.rb'].find(c.has);
+    if (!o.cmds.debug_cmd && rb) o.cmds.debug_cmd = 'bundle exec rdbg ' + rb;
     const spec = c.top(/\.gemspec$/);
     if (spec) Object.assign(o, { out: '*.gem' }), (o.cmds.release_cmd = 'gem build ' + spec);
     return o;
   },
 
-  swift: () => ({ cmds: { setup_cmd: 'swift package resolve' }, image: 'swift:' + V.swift, locks: ['Package.resolved'] }),
+  swift: (c) => ({ cmds: Object.assign({ setup_cmd: 'swift package resolve' }, c.find(/(^|\/)main\.swift$/).length || c.grep(/\.swift$/, /@main\b/) ? { debug_cmd: 'swift run --debugger' } : {}), image: 'swift:' + V.swift, locks: ['Package.resolved'] }),
   xcode: () => ({ cmds: {}, runner: 'macos', notes: ['Xcode: archivar y firmar para la App Store necesita certificados; se cargan como secretos de la plataforma'] }),
   elixir: () => ({ cmds: { setup_cmd: 'mix deps.get', debug_cmd: 'iex -S mix' }, image: 'elixir:' + V.elixir, pre: ['mix local.hex --force --if-missing', 'mix local.rebar --force --if-missing'], env: { HEX_HOME: 'hex' }, locks: ['mix.lock'] }),
 
-  flutter(c, r) {
-    if (r.platform !== 'flutter') return { cmds: { setup_cmd: 'dart pub get' }, image: 'dart:stable', env: { PUB_CACHE: 'pub' }, locks: ['pubspec.lock', 'pubspec.yaml'] };
+  flutter(c, r, q) {
+    if (r.platform !== 'flutter') return { cmds: Object.assign({ setup_cmd: 'dart pub get' }, ['bin/' + ((/^name:\s*(\w+)/m.exec(c.read('pubspec.yaml')) || [])[1] || 'main') + '.dart', 'bin/main.dart'].filter(c.has).slice(0, 1).reduce((o, f) => ({ debug_cmd: 'dart run --observe ' + q(f) }), {})), image: 'dart:stable', env: { PUB_CACHE: 'pub' }, locks: ['pubspec.lock', 'pubspec.yaml'] };
     const o = { cmds: { setup_cmd: 'flutter pub get', debug_cmd: 'flutter run --debug' }, ask: 'Flutter no publica una imagen oficial y las más usadas (cirruslabs) ya no se mantienen: ¿qué imagen usás? devops puede armar una propia', env: { PUB_CACHE: 'pub' }, locks: ['pubspec.lock', 'pubspec.yaml'], notes: [] };
     if (c.find(/^web\//).length) Object.assign(o, { out: 'build/web' }), (o.cmds.release_cmd = 'flutter build web --release');
     else if (c.find(/^android\//).length) Object.assign(o, { out: 'build/app/outputs/flutter-apk/*.apk' }), (o.cmds.release_cmd = 'flutter build apk --release');
@@ -208,9 +214,9 @@ const OPS = {
     // Con rutas relativas, el ejecutable encuentra sus .so también fuera del contenedor.
     const shared = !inst && c.grep(/(^|\/)CMakeLists\.txt$/, /\bSHARED\b|BUILD_SHARED_LIBS/);
     const conf = (d, t) => 'cmake -S . -B ' + d + ' -DCMAKE_BUILD_TYPE=' + t + (t === 'Release' && c.grep(/(^|\/)CMakeLists\.txt$/, /include\s*\(\s*CTest|BUILD_TESTING/i) ? ' -DBUILD_TESTING=OFF' : '') + (t === 'Release' && shared ? ' -DCMAKE_BUILD_RPATH_USE_ORIGIN=ON' : '') + ' && cmake --build ' + d + (t === 'Release' ? ' --config Release' : '');
-    return ({ cmds: { debug_cmd: conf('build-debug', 'Debug'), release_cmd: conf('build-release', 'Release') + (inst ? ' && cmake --install build-release --prefix dist' : '') }, native: { cmake: minor((/cmake_minimum_required\s*\(\s*VERSION\s+([\d.]+)/i.exec(c.read('CMakeLists.txt')) || [])[1]) }, out: inst ? 'dist' : 'bin:build-release', image: 'debian:' + V.debian, vm: true, pre: [apt('cmake', 'cmake', 'g++', 'make', 'git', 'ca-certificates')], lintPre: [apt('clang-tidy', 'clang-tidy')] });
+    return ({ cmds: { debug_cmd: conf('build-debug', 'Debug'), release_cmd: conf('build-release', 'Release') + (inst ? ' && cmake --install build-release --prefix dist' : '') }, native: { cmake: minor((/cmake_minimum_required\s*\(\s*VERSION\s+([\d.]+)/i.exec(c.read('CMakeLists.txt')) || [])[1]) }, out: inst ? 'dist' : 'bin:build-release', debugDir: 'build-debug', image: 'debian:' + V.debian, vm: true, pre: [apt('cmake', 'cmake', 'g++', 'make', 'git', 'ca-certificates')], lintPre: [apt('clang-tidy', 'clang-tidy')] });
   },
-  meson: () => ({ cmds: { debug_cmd: 'meson setup build-debug --buildtype=debug && meson compile -C build-debug', release_cmd: 'meson setup build-release --buildtype=release && meson compile -C build-release' }, image: 'debian:' + V.debian, vm: true, pre: [apt('meson', 'meson', 'ninja-build', 'g++', 'pkg-config', 'git', 'ca-certificates')], native: {}, out: 'bin:build-release' }),
+  meson: () => ({ cmds: { debug_cmd: 'meson setup build-debug --buildtype=debug && meson compile -C build-debug', release_cmd: 'meson setup build-release --buildtype=release && meson compile -C build-release' }, image: 'debian:' + V.debian, vm: true, pre: [apt('meson', 'meson', 'ninja-build', 'g++', 'pkg-config', 'git', 'ca-certificates')], native: {}, out: 'bin:build-release', debugDir: 'build-debug' }),
 
   platformio(c, r) {
     const env = (/ run -e (\S+)/.exec(r.cmds.build_cmd || '') || [])[1];
@@ -248,4 +254,24 @@ function imageFor(image, host, native) {
   return !row ? '' : repo === 'debian' ? row[3] : repo === 'rust' ? 'rust:' + tag + '-' + row[0] : repo + ':' + row[0];
 }
 
-module.exports = { ops, V, CACHE, glibcOf, imageFor };
+// Qué pasa al correr debug_cmd y cómo se sigue. Sale del comando, así que vale también para uno escrito a mano.
+const DEBUG_HINTS = [
+  [/--inspect(-brk)?\b/, 'espera un depurador de JavaScript: chrome://inspect en Chrome, o "Attach" en tu editor (puerto 9229)'],
+  [/\bstart:debug\b|\bdev:debug\b|\brun( --silent)? debug\b/, 'usa el script de debug del proyecto; si dice "Debugger listening", conectar el editor a ese puerto'],
+  [/\b(vite|next|nuxt|astro|ng serve|react-scripts)\b|\brun( --silent)? (dev|start)\b/, 'app con interfaz: los puntos de corte van en el navegador (F12 → Sources), o en tu editor con "Launch Chrome"'],
+  [/\bpdb\b/, 'consola de pdb: b archivo:línea pone un punto de corte, c sigue, n avanza, p variable la muestra, q sale'],
+  [/\bdotnet run\b/, 'corre con símbolos de depuración. Para puntos de corte: Visual Studio → Depurar → Asociar al proceso, o ".NET: Attach" en VS Code'],
+  [/jdwp|--debug-jvm|surefire\.debug/, 'espera un depurador de Java en el puerto 5005: "Remote JVM Debug" en IntelliJ, o "Attach" en VS Code'],
+  [/xdebug/, 'necesita Xdebug instalado y tu editor escuchando en el puerto 9003'],
+  [/\brdbg\b/, 'consola de rdbg: b archivo:línea pone un punto de corte, c sigue, p variable la muestra, q sale'],
+  [/\bbin\/rails\b/, 'para frenar en una línea, escribir "debugger" ahí (gema debug) y repetir el pedido'],
+  [/\biex\b/, 'consola de Elixir: IEx.pry() en el código frena ahí; :debugger.start() abre el depurador gráfico'],
+  [/\bflutter run\b/, 'muestra la dirección de DevTools para depurar en el navegador; r recarga, q sale'],
+  [/--observe\b/, 'muestra la dirección de DevTools para depurar en el navegador'],
+  [/--debugger\b/, 'abre lldb con el programa: b función, run, bt, quit'],
+  [/\binstallDebug\b/, 'instala la versión de depuración en el teléfono o emulador; conectar desde Android Studio con "Attach Debugger"'],
+  [/\bpio debug\b|openocd/, 'necesita la placa conectada con una sonda de depuración (JTAG o SWD)'],
+];
+const debugHint = (cmd) => (DEBUG_HINTS.find(([re]) => re.test(cmd || '')) || ['', ''])[1];
+
+module.exports = { ops, debugHint, V, CACHE, glibcOf, imageFor };

@@ -23,6 +23,6 @@ Después de instalar, todas las tools viven en `~/.claude/tools/`. Son scripts d
 | [`usage-report.js`](usage-report.md) | Tokens y costo estimado por agente y modelo | Vos |
 | [Plantillas](templates.md) | `CLAUDE.md` de proyecto por stack | Vos |
 
-El código compartido está en `tools/lib/`: `project.js` (config del proyecto, globs, diff), `changes.js` (símbolos y conteo de tests), `plan.js`, `verify.js`, `commit.js`, `commit-msg.js`, `git-policy.js` (análisis de comandos), `scan.js` (herramientas de seguridad), `proc.js` (procesos con tope de tiempo), `coverage.js` (lectores de cobertura), `detect.js` (lenguajes), `ops.js` (dependencias, debug, release e imagen por lenguaje), `setup.js` (propuesta de comandos), `pipeline.js` (CI) y `rules.js` (reglas globales y del proyecto). `guard.js` usa la misma librería.
+El código compartido está en `tools/lib/`: `project.js` (config del proyecto, globs, diff), `changes.js` (símbolos y conteo de tests), `plan.js`, `verify.js`, `commit.js`, `commit-msg.js`, `git-policy.js` (análisis de comandos), `scan.js` (herramientas de seguridad), `proc.js` (procesos con tope de tiempo), `coverage.js` (lectores de cobertura), `detect.js` (lenguajes), `ops.js` (dependencias, debug, release e imagen por lenguaje), `setup.js` (propuesta de comandos), `runner.js` (atajos), `pipeline.js` (CI) y `rules.js` (reglas globales y del proyecto). `guard.js` usa la misma librería.
 
 Todos los scripts muestran su uso con `--help`.

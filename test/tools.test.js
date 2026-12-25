@@ -852,7 +852,7 @@ test('pipeline: local, compila en un contenedor Linux y devuelve el binario', ()
   assert.match(md(dir), /release_cmd: .*-DCMAKE_BUILD_RPATH_USE_ORIGIN=ON && cmake --build build-release/);
   const r = pipe(dir, ['--write', '--local', '--image', 'app=debian:bookworm']);
   assert.strictEqual(r.status, 0, r.stdout + r.stderr);
-  assert.match(r.stdout, /docker compose -f ci\/compose\.yaml run --rm app/);
+  assert.match(r.stdout, /SIGUE: .*npm run compile$/m);
   const yml = fs.readFileSync(path.join(dir, 'ci/compose.yaml'), 'utf8');
   for (const s of ['image: debian:bookworm', 'command: [setup, release]', '- ..:/src:ro', '- ./out:/out', "--exclude='build'", 'chown -R "$$(stat']) assert.ok(yml.includes(s), s);
   assert.ok(!yml.includes("--exclude='out'"), 'una carpeta versionada se copia');
@@ -881,6 +881,174 @@ test('pipeline: devuelve ejecutables y .so, sin tests ni objetos', { skip: !(pro
   assert.match(r.stdout, /^\.\/bin\/app$/m);
   assert.ok(!/app_test|m\.o/.test(r.stdout));
   assert.strictEqual(sh(dir, path.join(dir, 'ci/out/app/bin/app'), []).status, 0);
+});
+
+const cjs = (dir, args, env) => sh(dir, process.execPath, ['ci/run.cjs'].concat(args), env);
+test('lanzador: npm run compile en un proyecto que no es Node', () => {
+  const js = (s) => 'node -e "' + s + '"';
+  const dir = repo({
+    'CMakeLists.txt': 'project(x)\n', 'm.cpp': 'int main(){}', 'web.txt': '',
+    'CLAUDE.md': 'project_type: cli\nsetup_cmd: none\nbuild_cmd: ' + js("console.log('COMPILA')") + ' && ' + js('0') + '\ntest_cmd: ' + js("console.log('PRUEBA');process.exit(3)") + '\nrelease_cmd: ' + js("console.log('ENTREGA')") + '\ndebug_cmd: ' + js("console.log('DEPURA')") + '\n',
+  });
+  let r = pipe(dir, ['--write', '--local', '--image', 'app=debian:bookworm']);
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /package\.json: creado, solo con los atajos[\s\S]*ATAJOS:\n {2}npm run compile/);
+  const pj = JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8'));
+  assert.deepStrictEqual(Object.keys(pj.scripts), ['compile', 'test', 'debug', 'release', 'docker:compile', 'docker:test', 'docker:debug']);
+  assert.ok(!Object.values(pj.scripts).some((s) => /cmake|docker compose/.test(s)));
+  r = cjs(dir, ['compile']);
+  assert.strictEqual(r.status, 0, r.stderr);
+  assert.match(r.stdout, /COMPILA/);
+  assert.strictEqual(cjs(dir, ['test']).status, 3, 'devuelve el código del comando');
+  assert.match(cjs(dir, ['debug']).stdout + cjs(dir, ['debug']).stderr, /DEPURA[\s\S]*No hay ningún ejecutable/);
+  assert.match(cjs(dir, []).stdout, /compile +compila, o verifica[\s\S]*docker:compile +compila en un contenedor Linux/);
+  assert.strictEqual(cjs(dir, ['nada']).status, 2);
+  assert.match(cjs(dir, ['start']).stderr, /no tiene start/, 'cli no es un servicio');
+  assert.match(cjs(dir, ['compile', 'otro']).stderr, /no hay un proyecto "otro"\. Hay: app/);
+  // el package.json de atajos no convierte al proyecto en Node, y la segunda vez no cambia nada
+  assert.deepStrictEqual(D.detect(dir).modules.map((m) => m.stack), ['cmake']);
+  assert.match(pipe(dir, ['--write']).stdout, /sin cambios/);
+  assert.strictEqual(pipe(dir, ['--check']).status, 0);
+  // el CLAUDE.md manda
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), fs.readFileSync(path.join(dir, 'CLAUDE.md'), 'utf8').replace('ENTREGA', 'OTRA'));
+  assert.match(pipe(dir, ['--check']).stdout, /ERROR ci\/run\.cjs app release: no corre lo que dice el CLAUDE\.md/);
+  // con dependencias ya es un proyecto Node de verdad
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify(Object.assign(pj, { dependencies: { express: '5' } })));
+  assert.ok(D.detect(dir).modules.some((m) => m.stack === 'js' || /js/.test(m.notes.join())));
+});
+
+test('lanzador: un proyecto Node conserva lo suyo', () => {
+  const own = '{\n\t"name": "app",\n\t"type": "module",\n\t"scripts": {\n\t\t"compile": "echo mio",\n\t\t"test": "node --test",\n\t\t"local:debug": "echo tambien mio"\n\t},\n\t"dependencies": {\n\t\t"express": "5"\n\t}\n}\n';
+  const dir = repo({ 'package.json': own, 'a.test.js': "import test from 'node:test';test('x',()=>{});\n", 'CLAUDE.md': 'project_type: webapi\nsetup_cmd: none\nbuild_cmd: node -e 0\ntest_cmd: npm test --silent\ndebug_cmd: node -e 0\nstart_cmd: node server.js\n' });
+  const r = pipe(dir, ['--write', '--local', '--port', 'app=3000']);
+  assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+  assert.match(r.stdout, /sumé los atajos local:…, sin tocar tus scripts[\s\S]*ya tiene local:debug: no los toco/);
+  const raw = fs.readFileSync(path.join(dir, 'package.json'), 'utf8');
+  const pj = JSON.parse(raw);
+  assert.strictEqual(pj.scripts.compile, 'echo mio');
+  assert.strictEqual(pj.scripts.test, 'node --test');
+  assert.strictEqual(pj.scripts['local:debug'], 'echo tambien mio');
+  assert.strictEqual(pj.scripts['local:compile'], 'node ci/run.cjs compile');
+  assert.ok(pj.scripts['local:docker:up'] && pj.scripts['local:start']);
+  assert.strictEqual(raw.replace(/\n\t\t"local:(?!debug)[^\n]*/g, '').replace('tambien mio",', 'tambien mio"'), own, 'mismo formato, solo líneas nuevas');
+  assert.strictEqual(cjs(dir, ['compile']).status, 0, 'anda con "type": "module"');
+  assert.strictEqual(cjs(dir, ['test']).status, 0);
+  assert.strictEqual(D.detect(dir).modules[0].stack, 'js', 'sigue siendo Node');
+  assert.match(pipe(dir, ['--write']).stdout, /sin cambios/);
+  // un comando que vuelve a llamar al atajo no entra en un bucle
+  fs.writeFileSync(path.join(dir, 'CLAUDE.md'), 'project_type: cli\nbuild_cmd: node ci/run.cjs compile\n');
+  pipe(dir, ['--write', '--local', '--force']);
+  const loop = cjs(dir, ['compile']);
+  assert.strictEqual(loop.status, 2);
+  assert.match(loop.stderr, /se llama a sí mismo/);
+  assert.ok(!('local:start' in JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).scripts), 'saca los atajos que ya no van');
+});
+
+test('lanzador: debug es el de cada lenguaje', () => {
+  const by = (files) => D.detect(repo(files)).modules[0].cmds.debug_cmd || '';
+  const { debugHint } = require(path.join(TOOLS, 'lib', 'ops'));
+  for (const [name, files, want, hint] of [
+    ['python', { 'requirements.txt': '', 'main.py': '' }, /-m pdb main\.py$/, /pdb/],
+    ['fastapi', { 'requirements.txt': 'fastapi', 'app.py': 'app = FastAPI()\n' }, /-m pdb -m uvicorn/, /pdb/],
+    ['node', { 'package.json': '{"scripts":{"start":"node s.js"}}', 's.js': '' }, /^node --inspect-brk s\.js$/, /9229/],
+    ['nest', { 'package.json': '{"scripts":{"start":"nest start","start:debug":"nest start --debug"}}', 'a.ts': '' }, /start:debug$/, /script de debug/],
+    ['vite', { 'package.json': '{"scripts":{"dev":"vite"},"devDependencies":{"vite":"1"}}', 'a.ts': '' }, /run --silent dev$/, /navegador/],
+    ['dotnet', { 'A.csproj': '<Project Sdk="Microsoft.NET.Sdk.Web"/>', 'a.cs': '' }, /^dotnet run -c Debug/, /Asociar al proceso/],
+    ['spring', { 'build.gradle': 'id "org.springframework.boot"', 'src/main/java/A.java': '' }, /--debug-jvm$/, /5005/],
+    ['rust', { 'Cargo.toml': '[package]\nname = "x"', 'src/main.rs': '' }, /^cargo build$/, /^$/],
+    ['deno', { 'deno.json': '{}', 'main.ts': '' }, /^deno run -A --inspect-brk main\.ts$/, /9229/],
+    ['dart', { 'pubspec.yaml': 'name: hola\n', 'bin/hola.dart': '' }, /^dart run --observe bin\/hola\.dart$/, /DevTools/],
+    ['android', { 'build.gradle': 'id "com.android.application"', 'app/src/main/A.kt': '' }, /installDebug$/, /Android Studio/],
+    ['platformio', { 'platformio.ini': '[env:esp32]\n', 'src/a.cpp': '' }, /^pio debug -e esp32$/, /sonda/],
+  ]) {
+    assert.match(by(files), want, name);
+    assert.match(debugHint(by(files)), hint, name);
+  }
+  const py = repo({ 'requirements.txt': '', 'main.py': '', 'CLAUDE.md': 'build_cmd: node -e 0\ndebug_cmd: node -e "console.log(\'pdb falso\')"\n' });
+  assert.strictEqual(pipe(py, ['--write', '--local']).status, 0);
+  assert.match(cjs(py, ['debug']).stdout, /consola de pdb: b archivo:línea[\s\S]*pdb falso/);
+  assert.ok(!/gdb|lldb/.test(cjs(py, ['debug']).stdout), 'gdb es solo de los que dejan un ejecutable');
+  const lib = repo({ 'composer.json': '{}', 'a.php': '', 'CLAUDE.md': 'build_cmd: node -e 0\n' });
+  assert.match(pipe(lib, ['--write', '--local']).stdout, /app: no sé cómo se depura \(php\)/);
+  assert.ok(!/"debug"/.test(fs.readFileSync(path.join(lib, 'package.json'), 'utf8')));
+});
+
+test('lanzador: devops crea y cambia lo que ejecuta cada npm run', () => {
+  const script = (dir, ...a) => pipe(dir, a.flatMap((x) => ['--script', x]));
+  const scripts = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).scripts;
+  const hookOn = (dir) => {
+    const S = { session_id: 'gdc-sc-' + process.pid + '-' + Date.now() + Math.random(), cwd: dir };
+    return (tool, input, type) => hook('write-guard', Object.assign({ agent_id: 'o', agent_type: type || 'devops', tool_name: tool, tool_input: Object.assign({ file_path: 'package.json' }, input) }, S));
+  };
+  // proyecto que no es Node: los atajos son nuestros, se puede cambiar cualquiera
+  const cpp = repo({ 'CMakeLists.txt': 'project(x)\n', 'm.cpp': '', 'CLAUDE.md': 'build_cmd: cmake -S . -B build\ndebug_cmd: cmake -S . -B build-debug\nproject_type: cli\n' });
+  assert.strictEqual(pipe(cpp, ['--write', '--local', '--image', 'app=debian:bookworm']).status, 0);
+  assert.match(script(cpp, 'docker:debug=node ci/run.cjs docker:debug app servidor', 'flash=node ci/flash.cjs').stdout, /npm run docker:debug {2}→ {2}node ci\/run\.cjs docker:debug app servidor/);
+  assert.strictEqual(script(cpp, 'compile=cmake --build build -j 8').status, 0);
+  const r = pipe(cpp, ['--write', '--local', '--force']);
+  assert.match(r.stdout, /conservo lo que cambiaron a mano en compile/);
+  assert.strictEqual(scripts(cpp).compile, 'cmake --build build -j 8', 'regenerar respeta el valor cambiado');
+  assert.strictEqual(scripts(cpp).flash, 'node ci/flash.cjs');
+  assert.deepStrictEqual(D.detect(cpp).modules.map((m) => m.stack), ['cmake']);
+  assert.strictEqual(script(cpp, 'flash=').status, 0);
+  assert.ok(!scripts(cpp).flash);
+  assert.match(script(cpp, 'postinstall=node x').stderr, /lo corre npm solo/);
+  let w = hookOn(cpp);
+  assert.strictEqual(w('Edit', { old_string: '"cmake --build build -j 8"', new_string: '"cmake --build build -j 2"' }).status, 0);
+  assert.match(w('Edit', { old_string: '"private": true', new_string: '"private": true, "dependencies": {"x": "1"}' }).stderr, /solo se cambia "scripts"/);
+  assert.match(w('Edit', { old_string: '"scripts": {', new_string: '"scripts": {,' }).stderr, /JSON inválido/);
+
+  // proyecto Node: suma y cambia los suyos; los del proyecto, no
+  const node = repo({ 'package.json': '{\n  "name": "a",\n  "scripts": {\n    "build": "tsc"\n  },\n  "dependencies": {\n    "x": "1"\n  }\n}\n', 'CLAUDE.md': 'build_cmd: npm run build\nproject_type: webapi\n' });
+  assert.strictEqual(pipe(node, ['--write', '--local']).status, 0);
+  assert.strictEqual(script(node, 'local:compile=npm run build -- --watch false').status, 0);
+  assert.match(script(node, 'build=otra cosa').stderr, /"build" es un script del proyecto.*local:/);
+  assert.strictEqual(script(node, 'build=').status, 2, 'tampoco borrarlos');
+  pipe(node, ['--write', '--local', '--force']);
+  assert.strictEqual(scripts(node)['local:compile'], 'npm run build -- --watch false');
+  assert.strictEqual(scripts(node).build, 'tsc');
+  w = hookOn(node);
+  assert.strictEqual(w('Edit', { old_string: '"build": "tsc"', new_string: '"build": "tsc",\n    "local:db": "node ci/db.cjs"' }).status, 0);
+  assert.match(w('Edit', { old_string: '"tsc"', new_string: '"tsc -b"' }).stderr, /es un script del proyecto/);
+  assert.match(w('Write', { content: '{"scripts":{}}' }).stderr, /solo se cambia "scripts"/);
+  assert.strictEqual(hookOn(repo({ a: '' }))('Write', { content: '{"dependencies":{"x":"1"}}' }).status, 2);
+});
+
+test('lanzador: depurar dentro del contenedor', () => {
+  const box = (files, md) => {
+    const dir = repo(Object.assign({ 'CLAUDE.md': md }, files));
+    const r = pipe(dir, ['--write', '--local', '--image', 'app=debian:bookworm']);
+    assert.strictEqual(r.status, 0, r.stdout + r.stderr);
+    return { sh: fs.readFileSync(path.join(dir, 'ci/ci.sh'), 'utf8'), run: fs.readFileSync(path.join(dir, 'ci/run.cjs'), 'utf8'), pj: fs.readFileSync(path.join(dir, 'package.json'), 'utf8'), yml: fs.readFileSync(path.join(dir, 'ci/compose.yaml'), 'utf8') };
+  };
+  const node = box({ 'package.json': '{"scripts":{"start":"node s.js"}}' }, 'debug_cmd: node --inspect-brk s.js\n');
+  assert.match(node.sh, /node --inspect-brk=0\.0\.0\.0:9229 s\.js/);
+  assert.match(node.run, /"dockerDebug": \{\s*"ports": \[\s*"9229"/);
+  assert.match(node.yml, /if \[ -n "\$\$\{INTERACTIVE:-\}" \]; then exec/);
+  assert.match(box({ 'main.py': '', 'requirements.txt': '' }, 'debug_cmd: python -m pdb main.py\n').pj, /"docker:debug"/);
+  assert.match(box({ 'pom.xml': '' }, 'debug_cmd: mvn test -Dmaven.surefire.debug\n').sh, /address=\*:5005/);
+  assert.match(box({ 'CMakeLists.txt': '' }, 'build_cmd: cmake -B b\ndebug_cmd: cmake -B build-debug\n').sh, /open_debugger build-debug gdb/);
+  assert.ok(!/docker:debug/.test(box({ 'A.csproj': '<Project Sdk="Microsoft.NET.Sdk"/>', 'a.cs': '' }, 'build_cmd: dotnet build\ndebug_cmd: dotnet run -c Debug\n').pj), 'no se ofrece lo que no sirve');
+});
+
+test('lanzador: varios proyectos y casos raros', () => {
+  const dir = repo(APP);
+  assert.strictEqual(pipe(dir, ['--write', '--local']).status, 0);
+  assert.ok(fs.existsSync(path.join(dir, 'package.json')), 'web/ es Node, la raíz no');
+  assert.strictEqual(fs.readFileSync(path.join(dir, 'web/package.json'), 'utf8'), APP['web/package.json']);
+  assert.match(cjs(dir, ['compile', 'web']).stdout, /^> web: node -e 0 && node -e 0/);
+  fs.appendFileSync(path.join(dir, 'CLAUDE.md'), 'debug_cmd[web]: node -e 0\n');
+  assert.strictEqual(pipe(dir, ['--write', '--local', '--force']).status, 0);
+  assert.match(cjs(dir, ['debug']).stderr, /elegir uno: node ci\/run\.cjs debug <api\|web>/);
+  assert.strictEqual(cjs(dir, ['debug', 'web']).status, 0);
+  const deno = repo({ 'deno.json': '{}', 'CLAUDE.md': 'build_cmd: deno check .\n' });
+  assert.match(pipe(deno, ['--write', '--local', '--image', 'app=denoland/deno:debian']).stdout, /proyecto Deno: sin package\.json/);
+  assert.ok(!fs.existsSync(path.join(deno, 'package.json')));
+  const flutter = repo({ 'pubspec.yaml': 'dependencies:\n  flutter:\n    sdk: flutter\n', 'CLAUDE.md': 'build_cmd: flutter analyze\n' });
+  const r = pipe(flutter, ['--write', '--local']);
+  assert.strictEqual(r.status, 0, 'sin imagen se trabaja igual en la máquina');
+  assert.match(r.stdout, /sin contenedor: falta la imagen/);
+  assert.ok(!/docker/.test(fs.readFileSync(path.join(flutter, 'package.json'), 'utf8')));
 });
 
 test('pipeline: reglas de seguridad', () => {
