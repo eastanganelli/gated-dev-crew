@@ -2,6 +2,17 @@
 
 **English** · [Español](../es/changelog.md) · [Docs index](README.md)
 
+## 3.1.0
+
+- **One short command for everything on your machine**: `npm run compile`, `test`, `debug`, `release` and `docker:compile`, in any language. [`pipeline.js --local`](tools/pipeline.md#shortcuts-npm-run-compile) creates them, in `ci/run.cjs`.
+- In a Node project they carry the `local:` prefix, and its scripts are not touched.
+- `npm run docker:debug` debugs inside the container, which closes when you leave.
+- What each shortcut runs can be changed (`pipeline.js --script`), and it is kept when regenerating.
+- `npm run debug` uses the debugger of each project's language, and says how to connect to it.
+- A project whose image is missing (Flutter, for example) also gets its shortcuts, without the container ones.
+
+To get them in a project that already had a local pipeline: `node ~/.claude/tools/pipeline.js --write --local --force`.
+
 ## 3.0.0
 
 ### New

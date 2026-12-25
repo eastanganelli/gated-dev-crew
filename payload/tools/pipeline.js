@@ -4,7 +4,9 @@
  * GitLab CI y Azure Pipelines, siempre en contenedores cuando se puede.
  *
  *   node pipeline.js                          muestra qué armaría, sin escribir nada
- *   node pipeline.js --write --local          crea ci/compose.yaml: compila en un contenedor Linux y devuelve el
+ *   node pipeline.js --write --local          crea ci/run.cjs y sus atajos: npm run compile, test, debug, release…
+ *                                             Un proyecto Node conserva sus scripts: los atajos van con local:
+ *                                             y ci/compose.yaml: compila en un contenedor Linux y devuelve el
  *                                             resultado a tu máquina, en ci/out/. Después solo hace falta Docker.
  *                                             Ese contenedor se cierra al terminar. Si project_type es webapp,
  *                                             webapi o webservice, crea también ci/services.yaml, que queda andando
@@ -13,6 +15,9 @@
  *        --image <proyecto>=<imagen>          elige la imagen · --out <proyecto>=<archivos>: lo que entrega
  *        --port <proyecto>=<puerto>           en el que escucha un servicio
  *        --force                              actualiza los archivos generados por esta tool
+ *   node pipeline.js --script "docker:debug=<comando>"   crea o cambia lo que ejecuta "npm run docker:debug"
+ *                                             (sin comando, lo borra; se puede repetir). Lo cambiado se conserva al
+ *                                             regenerar. No toca los scripts propios de un proyecto Node
  *   node pipeline.js --check [archivo…]       revisa seguridad, versiones sin fijar y diferencias con el CLAUDE.md
  *   node pipeline.js --run [proyecto] [paso…] corre la CI en tu máquina, en el mismo contenedor que la nube
  *        --timeout <segundos>                 tope de la corrida (default 540)
@@ -34,12 +39,13 @@ const P = require('./lib/project');
 const D = require('./lib/detect');
 const V = require('./lib/verify');
 const Y = require('./lib/pipeline');
+const R = require('./lib/runner');
 const { run, killOnSignal } = require('./lib/proc');
 
 const args = process.argv.slice(2);
 const has = (f) => args.includes(f);
 const print = (s) => process.stdout.write(s + '\n');
-const WITH_VALUE = ['--image', '--out', '--port', '--timeout'];
+const WITH_VALUE = ['--image', '--out', '--port', '--timeout', '--script'];
 const KNOWN = ['--write', '--force', '--check', '--run', '--github', '--gitlab', '--azure', '--local', '--help', '-h'].concat(WITH_VALUE);
 const rest = args.filter((a, i) => !a.startsWith('-') && !WITH_VALUE.includes(args[i - 1]));
 const pairs = (flag) => {
@@ -93,6 +99,8 @@ function show(root, cfg) {
 // Una imagen que falta solo frena si alguna plataforma elegida no puede ir sin contenedor.
 const blocked = (p, targets) => p.ask.filter(([s]) => {
   const x = p.projects.find((z) => z.slug === s);
+  // En la máquina se trabaja igual sin contenedor: para local no frena.
+  if (targets.every((t) => t === 'local')) return false;
   return !x.vm || targets.every((t) => t === 'gitlab' || t === 'local');
 });
 
@@ -120,8 +128,51 @@ function write(root, cfg) {
     fs.writeFileSync(abs, txt);
     rows.push(f + (cur === null ? ': creado' : ': actualizado'));
   }
+  const l = targets.includes('local') && Y.launcher(root, p.projects);
+  const notes = l ? l.npm.notes.slice() : [];
+  if (l && l.npm.text !== null) {
+    const f = path.join(root, 'package.json');
+    const cur = fs.existsSync(f) ? fs.readFileSync(f, 'utf8') : null;
+    if (cur !== l.npm.text) {
+      fs.writeFileSync(f, l.npm.text);
+      rows.push('package.json: ' + (cur === null ? 'creado, solo con los atajos' : l.npm.node ? 'sumé los atajos local:…, sin tocar tus scripts' : 'actualizado'));
+    }
+  }
+  if (l) for (const x of p.projects.filter((z) => z.noDebug)) notes.push(x.slug + ': no sé cómo se depura' + (x.stack ? ' (' + x.stack + ')' : '') + ', así que no hay atajo debug. init.js --set "debug_cmd' + (x.dir ? '[' + x.dir + ']' : '') + '=…", o none si no hace falta');
+  if (l && !p.projects.some((x) => x.image && x.runner === 'linux')) notes.push('sin contenedor: falta la imagen o no compila en Linux. Los atajos usan lo que tenés instalado');
   group('ARCHIVOS:', rows.length ? rows : ['sin cambios']);
-  print('SIGUE: ' + (differ ? 'resolver los archivos que no toqué; ' : '') + 'pipeline.js --check, y ' + (targets.includes('local') ? 'docker compose -f ci/compose.yaml run --rm ' + (p.projects.find((x) => x.image && x.runner === 'linux') || { slug: '<proyecto>' }).slug : 'pipeline.js --run para probarlo en tu máquina'));
+  group('NOTAS:', notes);
+  if (l) {
+    const names = Object.entries(l.npm.names);
+    group('ATAJOS:', names.length ? names.map(([, n]) => 'npm run ' + n) : ['node ci/run.cjs   (muestra los pasos)']);
+  }
+  print('SIGUE: ' + (differ ? 'resolver los archivos que no toqué; ' : '') + 'pipeline.js --check, y ' + (l ? (l.npm.names.compile ? 'npm run ' + l.npm.names.compile : 'node ci/run.cjs') : 'pipeline.js --run para probarlo en tu máquina'));
+  return 0;
+}
+
+// ------------------------------------------------------------------ --script
+function setScripts(root) {
+  const f = path.join(root, 'package.json');
+  if (!fs.existsSync(f)) throw new Error('no hay package.json. Primero: pipeline.js --write --local');
+  const raw = fs.readFileSync(f, 'utf8');
+  const json = JSON.parse(raw.replace(/^\uFEFF/, ''));
+  const scripts = Object.assign({}, json.scripts);
+  const done = [];
+  args.forEach((a, i) => {
+    if (a !== '--script') return;
+    const m = /^([\w:.-]+)=([^\r\n]*)$/.exec(args[i + 1] || '');
+    if (!m) throw new Error('--script espera "nombre=comando"');
+    if (m[2].trim()) scripts[m[1]] = m[2].trim();
+    else delete scripts[m[1]];
+    done.push(m[1]);
+  });
+  const pad = (/^([ \t]+)"/m.exec(raw) || [, '  '])[1];
+  const eol = /\r\n/.test(raw) ? '\r\n' : '\n';
+  const next = (raw.startsWith('\uFEFF') ? '\uFEFF' : '') + JSON.stringify(Object.assign({}, json, { scripts }), null, pad).replace(/\n/g, eol) + (/\n$/.test(raw) ? eol : '');
+  const bad = R.checkScripts(raw, next, Y.MARK);
+  if (bad) throw new Error(bad);
+  fs.writeFileSync(f, next);
+  done.forEach((n) => print(scripts[n] === undefined ? 'borrado: ' + n : 'npm run ' + n + '  →  ' + scripts[n]));
   return 0;
 }
 
@@ -265,6 +316,7 @@ async function main() {
   const root = P.projectRoot(process.cwd());
   const cfg = P.loadConfig(root);
   if (has('--run')) return local(root);
+  if (has('--script')) return setScripts(root);
   if (has('--check')) return check(root, cfg);
   if (has('--write')) return write(root, cfg);
   const { targets } = show(root, cfg);

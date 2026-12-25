@@ -11,7 +11,8 @@ const path = require('path');
 const P = require('./project');
 const D = require('./detect');
 const V = require('./verify');
-const { CACHE, glibcOf, imageFor } = require('./ops');
+const R = require('./runner');
+const { CACHE, glibcOf, imageFor, debugHint } = require('./ops');
 
 const MARK = 'gated-dev-crew: pipeline.js';
 const FILES = { github: '.github/workflows/ci.yml', gitlab: '.gitlab-ci.yml', azure: 'azure-pipelines.yml', local: 'ci/compose.yaml' };
@@ -34,10 +35,12 @@ const read = (root, f) => {
 const slugOf = (dir) => (dir || 'app').replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toLowerCase().replace(/^(\d)/, 'p$1') || 'app';
 const y = (s) => (/^[A-Za-z0-9_./][\w./:@-]*$/.test(s) && !/^(true|false|yes|no|on|off|null|[\d.]+)$/i.test(s) && !/:$/.test(s) ? s : "'" + s.replace(/'/g, "''") + "'");
 
+// Sin selección de archivos: el comando completo, tal como corre en la máquina del humano.
+const whole = (cmd) => V.expand(cmd.replace(/\s--(pattern|include|files?|paths?)[ =]\{files\}/g, ''), null)[0];
 // Comando del CLAUDE.md → el que corre en sh dentro de Linux, sin selección de archivos. Solo se quita la opción
 // que existe para recibir los archivos: en "node --test {files}", --test es lo que hace correr los tests.
 function portable(cmd) {
-  return V.expand(cmd.replace(/\s--(pattern|include|files?|paths?)[ =]\{files\}/g, ''), null)[0]
+  return whole(cmd)
     .replace(/(^|[\s(&|;])(?:\.\/)?gradlew(?:\.bat)?(?=\s)/g, '$1sh ./gradlew')
     .replace(/ -o NUL(?= )/g, ' -o /dev/null')
     .replace(/(^|[\s(&|;])(?:\.\/)?mvnw(?:\.cmd)?(?=\s)/g, '$1sh ./mvnw');
@@ -101,7 +104,8 @@ function plan(root, cfg, opts) {
     projects.push(p);
     return p;
   };
-  const dirs = (['build_cmd', 'test_cmd', 'release_cmd'].some((k) => own('', k)) ? [''] : []).concat(Object.keys(cfg.modules).filter((d) => ['build_cmd', 'test_cmd', 'release_cmd'].some((k) => own(d, k))));
+  const ANY = ['build_cmd', 'test_cmd', 'release_cmd', 'debug_cmd', 'start_cmd'];
+  const dirs = (ANY.some((k) => own('', k)) ? [''] : []).concat(Object.keys(cfg.modules).filter((d) => ANY.some((k) => own(d, k))));
   for (const dir of dirs) {
     const m = known.find((x) => x.dir === dir) || { stack: '', ops: { cmds: {}, notes: [], env: {}, vars: {}, pre: [], lintPre: [], locks: [], runner: 'linux', ask: '¿qué imagen trae las herramientas de este proyecto?' } };
     const x = m.ops;
@@ -111,7 +115,14 @@ function plan(root, cfg, opts) {
       continue;
     }
     const cmds = Object.fromEntries(['build_cmd', 'test_cmd', 'lint_cmd', 'release_cmd'].map((k) => [k, own(dir, k) && portable(own(dir, k))]));
+    p.debugDir = x.debugDir;
     const setup = own(dir, 'setup_cmd') || (/^none$/i.test((dir ? cfg.modules[dir] : cfg).setup_cmd || '') ? '' : x.cmds.setup_cmd);
+    // Para la máquina del humano, sin contenedor: los comandos tal cual están en el CLAUDE.md.
+    const mine = { setup, compile: own(dir, 'build_cmd'), test: own(dir, 'test_cmd'), lint: /^clang-tidy\b/.test(own(dir, 'lint_cmd')) || own(dir, 'lint_cmd') === own(dir, 'build_cmd') ? '' : own(dir, 'lint_cmd'), debug: own(dir, 'debug_cmd') || x.cmds.debug_cmd, release: own(dir, 'release_cmd') };
+    if (P.SERVICES.includes(P.typeOf(cfg, dir))) mine.start = own(dir, 'start_cmd') || (m.serve && m.serve.cmd);
+    p.host = Object.fromEntries(Object.entries(mine).filter(([, v]) => v && !/^none$/i.test(v)).map(([k, v]) => [k, whole(v)]));
+    if (p.host.debug) p.debugHint = debugHint(p.host.debug);
+    else if (!/^none$/i.test((dir ? cfg.modules[dir] : cfg).debug_cmd || '')) p.noDebug = true;
     p.steps.setup = x.pre.concat(setup ? portable(setup) : []);
     if (/^clang-tidy\b/.test(cmds.lint_cmd)) notes.push(p.slug + ': clang-tidy necesita la lista de archivos; el lint queda fuera de la CI');
     else if (cmds.lint_cmd && cmds.lint_cmd !== cmds.build_cmd) p.steps.lint = x.lintPre.concat(cmds.lint_cmd);
@@ -126,6 +137,8 @@ function plan(root, cfg, opts) {
       p.port = (/(?:--port[ =]|-p |:)(\d{2,5})\b/.exec(start) || [])[1] || (m.serve && String(m.serve.port)) || '';
       p.prep = m.stack === 'js' && p.steps.release && !/\bdev\b/.test(start) ? ['setup', 'release'] : ['setup'];
     }
+    const inBox = p.runner === 'linux' && p.host.debug && boxDebug(p.host.debug, p);
+    if (inBox) Object.assign(p, { steps: Object.assign(p.steps, { debug: inBox.cmds }), debugPorts: inBox.ports });
     add(p);
     notes.push(...x.notes.map((n) => p.slug + ': ' + n));
     if (p.steps.release && !p.out) notes.push(p.slug + ': no sé qué deja release_cmd; sin --out ' + p.slug + '=<archivos> el resultado no se guarda');
@@ -143,6 +156,16 @@ function listen(cmd) {
   else if (/\brails\b.* server/.test(c) && !/ -b /.test(c)) c += ' -b 0.0.0.0';
   else if (/^(npx |pnpm exec |yarn |bunx )?(vite|astro)\b/.test(c) && !/--host/.test(c)) c += ' --host 0.0.0.0';
   return c;
+}
+// Depurar dentro del contenedor: { cmds, ports }, o null si ese depurador no sirve desde afuera.
+function boxDebug(host, p) {
+  const c = portable(host);
+  if (p.debugDir) return { cmds: ['command -v gdb >/dev/null || install_pkgs gdb', c, 'open_debugger ' + p.debugDir + ' ' + (/^cargo\b/.test(c) ? 'rust-gdb' : 'gdb')], ports: [] };
+  if (/--inspect(-brk)?(?![\w=-])/.test(c)) return { cmds: [c.replace(/--inspect(-brk)?(?![\w=-])/, '--inspect$1=0.0.0.0:9229')], ports: ['9229'] };
+  if (/jdwp=[^"\s]*address=\d+/.test(c)) return { cmds: [c.replace(/address=(\d+)/, 'address=*:$1')], ports: [/address=(\d+)/.exec(c)[1]] };
+  if (/-Dmaven\.surefire\.debug(?!=)/.test(c)) return { cmds: [c.replace('-Dmaven.surefire.debug', '-Dmaven.surefire.debug="-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=*:5005"')], ports: ['5005'] };
+  if (/\b(pdb|rdbg|iex)\b/.test(c)) return { cmds: [listen(c)], ports: [] };
+  return null;
 }
 const isService = (p) => !!((p.steps.start || []).length && p.port && p.image && p.runner === 'linux');
 
@@ -204,6 +227,12 @@ function script(projects) {
     '  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0="$ROOT"', 'fi', '');
   const all = projects.map((p) => Object.values(p.steps).flat().join('\n')).join('\n');
   if (/\binstall_pkgs\b/.test(all)) L.push('install_pkgs() {', '  sudo=', '  if [ "$(id -u)" != 0 ]; then sudo=sudo; fi', '  $sudo apt-get update -qq', '  $sudo apt-get install -y -qq --no-install-recommends "$@" >/dev/null', '}', '');
+  if (projects.some((p) => (p.steps.debug || []).some((c) => /^open_debugger/.test(c)))) {
+    L.push('# Abre el programa compilado en el depurador. Con varios: DEBUG_PROGRAM=<nombre>.', 'open_debugger() {',
+      "  list=$(find \"$1\" -mindepth 1 \\( -name CMakeFiles -o -name _deps -o -name 'meson-*' -o -name test -o -name tests -o -name deps -o -name build -o -name incremental -o -name examples -o -name '.*' \\) -prune -o -type f -perm -u+x ! -name '*.so*' -name \"${DEBUG_PROGRAM:-*}\" -print)",
+      '  if [ -z "$list" ]; then echo "no hay ningún programa para depurar en $1" >&2; exit 1; fi',
+      '  if [ "$(echo "$list" | wc -l)" != 1 ]; then echo "hay varios programas, elegir uno:" >&2; echo "$list" >&2; exit 1; fi', '  "$2" -q --args "$list"', '}', '');
+  }
   const outs = projects.filter((p) => p.steps.release && p.out);
   if (outs.some((p) => p.out.startsWith('bin:'))) {
     L.push('start=$(mktemp)', '',
@@ -220,7 +249,7 @@ function script(projects) {
     L.push(fn(p) + '() (');
     if (p.dir) L.push('  cd "' + p.dir + '"');
     L.push('  case "$1" in');
-    for (const s of ORDER.concat('release', 'start')) {
+    for (const s of ORDER.concat('release', 'start', 'debug')) {
       const cmds = (p.steps[s] || []).concat(s === 'release' && p.steps.release && p.out ? (p.out.startsWith('bin:') ? 'collect_bins ' + p.slug + ' ' + p.out.slice(4) : 'collect ' + p.slug + ' ' + p.out) : []);
       if (cmds.length) L.push('    ' + s + ')', ...cmds.map((c) => '      ' + line(c)), '      ;;');
     }
@@ -332,10 +361,10 @@ function compose(root, projects) {
   const list = projects.filter((p) => p.runner === 'linux' && p.image);
   const cmd = (s) => 'docker compose -f ci/compose.yaml run --rm ' + s;
   const L = ['# ' + MARK, '# Compila en un contenedor Linux y deja el resultado en ci/out/. Solo hace falta Docker.', '# El contenedor se cierra y se borra al terminar, ande o falle. Lo que queda andando va en ci/services.yaml.',
-    '#   ' + cmd(list[0].slug), '#   ' + cmd(list[0].slug + ' ' + main(list[0]).join(' ')) + '   (otros pasos)', '#   docker compose -f ci/compose.yaml down -v   (borra la caché)',
+    '# Lo más cómodo: npm run docker:compile, o node ci/run.cjs. A mano:', '#   ' + cmd(list[0].slug), '#   ' + cmd(list[0].slug + ' ' + main(list[0]).join(' ')) + '   (otros pasos)', '#   docker compose -f ci/compose.yaml down -v   (borra la caché)',
     nameOf(root, '-ci'), '',
     'x-job: &job', '  init: true', "  restart: 'no'", '  network_mode: bridge', "  user: '0'", '  working_dir: /w', '  entrypoint:', '    - sh', '    - -ec', '    - |',
-    ...copyIn(root), '      # En segundo plano y con wait, para que Ctrl-C corte al instante en vez de esperar a que termine.',
+    ...copyIn(root), '      # Depurar necesita la terminal: se cierra al salir del depurador.', '      if [ -n "$${INTERACTIVE:-}" ]; then exec sh ci/ci.sh "$$PROJECT" "$$@"; fi', '      # En segundo plano y con wait, para que Ctrl-C corte al instante en vez de esperar a que termine.',
     '      timeout ' + JOB_LIMIT + ' sh ci/ci.sh "$$PROJECT" "$$@" &', '      job=$$!', '      trap \'kill "$$job"; exit 130\' INT TERM', '      wait "$$job"', '      if [ -d "ci/out/$$PROJECT" ]; then', '        rm -rf "/out/$$PROJECT"', '        cp -R "ci/out/$$PROJECT" /out/',
     '        # Que los archivos queden a tu nombre y no al de root.', '        chown -R "$$(stat -c %u:%g /src)" /out', '        echo "Listo: ci/out/$$PROJECT"', '      fi', '    - ci', '', 'services:'];
   for (const p of list) {
@@ -368,21 +397,41 @@ function files(root) {
   return [...new Set((a + (P.git(root, ['ls-files', '-z', '--others', '--exclude-standard']) || '')).split('\0').filter(Boolean))];
 }
 
+// Lo que necesita el lanzador de cada proyecto. Los de e2e no son proyectos: los corre qa.
+function launchable(projects) {
+  return projects.filter((p) => p.host && Object.keys(p.host).length).map((p) => Object.assign({}, p, {
+    box: p.runner === 'linux' && p.image && (p.steps.release || main(p).some((s) => s !== 'setup')) ? ['setup', 'build', 'test'].filter((s) => (p.steps[s] || []).length) : null,
+    service: isService(p),
+    boxDebug: p.runner === 'linux' && p.image && p.steps.debug ? { ports: [...new Set(p.debugPorts.concat(p.port || []))], steps: ['setup', 'debug'].filter((s) => (p.steps[s] || []).length) } : null,
+  }));
+}
+function launcher(root, projects) {
+  const list = launchable(projects);
+  if (!list.length) return null;
+  const n = R.npm(root, list, MARK);
+  return { script: R.script(list, MARK, n.names), npm: n };
+}
+
 const DEPENDABOT = '# ' + MARK + '\nversion: 2\nupdates:\n  # Mantiene al día las acciones, que van fijadas por hash.\n  - package-ecosystem: github-actions\n    directory: /\n    schedule:\n      interval: weekly\n    # Espera una semana: una versión comprometida suele retirarse antes.\n    cooldown:\n      default-days: 7\n';
 
 // Archivos que corresponden: { ruta: contenido }.
 function render(root, projects, targets) {
+  // Un proyecto que solo se levanta o se depura no tiene nada que correr en la nube.
+  const built = projects.filter((p) => p.steps.release || main(p).some((s) => s !== 'setup'));
+  if (!built.length && targets.some((t) => t !== 'local')) throw new Error('el CLAUDE.md no tiene build_cmd, test_cmd ni release_cmd: no hay nada que correr en la nube');
   const out = { 'ci/ci.sh': script(projects), 'ci/.gitignore': 'out/\n.cache/\n', 'ci/.gitattributes': '*.sh text eol=lf\n' };
   const b = branchOf(root);
   const mods = fs.existsSync(path.join(root, '.gitmodules'));
   if (targets.includes('github')) {
-    out[FILES.github] = github(projects, b, mods);
+    out[FILES.github] = github(built, b, mods);
     if (!['yml', 'yaml'].some((x) => fs.existsSync(path.join(root, '.github/dependabot.' + x))) || read(root, '.github/dependabot.yml').includes(MARK)) out['.github/dependabot.yml'] = DEPENDABOT;
   }
-  if (targets.includes('gitlab')) out[FILES.gitlab] = gitlab(projects, b, mods);
-  if (targets.includes('azure')) out[FILES.azure] = azure(projects, b, mods);
+  if (targets.includes('gitlab')) out[FILES.gitlab] = gitlab(built, b, mods);
+  if (targets.includes('azure')) out[FILES.azure] = azure(built, b, mods);
   if (targets.includes('local') && projects.some((p) => p.runner === 'linux' && p.image)) out[FILES.local] = compose(root, projects);
   if (targets.includes('local') && projects.some(isService)) out[SERVE_FILE] = services(root, projects);
+  const l = targets.includes('local') && launcher(root, projects);
+  if (l) out[R.FILE] = l.script;
   return out;
 }
 
@@ -400,7 +449,7 @@ function targetsOf(root) {
   if (fs.existsSync(wf) && fs.readdirSync(wf).some((f) => /\.ya?ml$/.test(f))) t.push('github');
   if (read(root, FILES.gitlab)) t.push('gitlab');
   if (read(root, FILES.azure)) t.push('azure');
-  if (read(root, FILES.local).includes(MARK)) t.push('local');
+  if (read(root, FILES.local).includes(MARK) || read(root, R.FILE).includes(MARK)) t.push('local');
   if (t.length) return t;
   const url = P.git(root, ['remote', '-v']) || '';
   return [[/github\./, 'github'], [/gitlab/, 'gitlab'], [/dev\.azure\.com|visualstudio\.com/, 'azure']].filter(([re]) => re.test(url)).map(([, x]) => x);
@@ -488,6 +537,10 @@ function drift(root, cfg) {
     }
     for (const s of ['lint', 'build', 'test', 'release']) for (const c of x.steps[s] || []) if (!lines.has(line(c))) out.push(['ERROR', 'ci/ci.sh', x.slug + ' ' + s + ': no corre lo que dice el CLAUDE.md: ' + c]);
   }
+  const js = read(root, R.FILE);
+  if (js.includes(MARK)) {
+    for (const x of launchable(p.projects)) for (const [s, c] of Object.entries(x.host)) if (!js.includes(JSON.stringify(s) + ': ' + JSON.stringify(c))) out.push(['ERROR', R.FILE, x.slug + ' ' + s + ': no corre lo que dice el CLAUDE.md: ' + c]);
+  }
   for (const x of p.projects.filter(isService)) if (read(root, FILES.local).includes(MARK) && !new RegExp('PROJECT: ' + x.slug + '\\b').test(read(root, SERVE_FILE))) out.push(['AVISO', SERVE_FILE, 'falta el servicio ' + x.slug]);
   const run = read(root, SERVE_FILE);
   for (const m of run.includes(MARK) ? run.matchAll(/PROJECT: (\w+)/g) : []) {
@@ -509,4 +562,4 @@ function drift(root, cfg) {
   return out;
 }
 
-module.exports = { isService, SERVE_FILE, files, MARK, FILES, NAMES, ORDER, plan, render, header, targetsOf, kindOf, rules, drift, main, portable, slugOf };
+module.exports = { launcher, isService, SERVE_FILE, files, MARK, FILES, NAMES, ORDER, plan, render, header, targetsOf, kindOf, rules, drift, main, portable, slugOf };
