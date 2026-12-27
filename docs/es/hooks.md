@@ -12,7 +12,7 @@ En Linux y macOS se lanza con `hooks/run.sh`, que encuentra node aunque la app s
 
 | Modo | Evento (matcher) | Qué hace |
 |---|---|---|
-| `loop` | PreToolUse `Bash\|Grep\|Glob\|Read` | Bloquea la misma llamada repetida `GUARD_MAX_REPEAT` veces sin cambios en archivos entre medio. A los agentes del equipo les bloquea descargas e instalaciones globales (`curl -o`, `wget`, `curl \| sh`, `winget`, `pip install`, `npm -g`, `go install`…) y los manda a `ensure-tools.js`; también les bloquea publicar, desplegar y cambiar la nube (`docker push`, `npm publish`, `kubectl apply`, `terraform apply`, `az`/`aws`/`gcloud` que crean o cambian algo…): eso es siempre tuyo. Aplica la [política de git](git-policy.md). Al Tech Leader en el hilo principal solo le deja git de lectura, `plan.js`, `verify.js`, `sec-scan.js`, `init.js`, `pipeline.js`, `rules.js` y `commit.js` (más `cd`, `head`, `tail`, `grep`, `wc`, `cat`). |
+| `loop` | PreToolUse `Bash\|Grep\|Glob\|Read` | Bloquea la misma llamada repetida `GUARD_MAX_REPEAT` veces sin cambios en archivos entre medio. A los agentes del equipo les bloquea descargas e instalaciones globales (`curl -o`, `wget`, `curl \| sh`, `winget`, `pip install`, `npm -g`, `go install`…) y los manda a `ensure-tools.js`; también les bloquea publicar, desplegar y cambiar la nube (`docker push`, `npm publish`, `kubectl apply`, `terraform apply`, `az`/`aws`/`gcloud` que crean o cambian algo…): eso es siempre tuyo. Aplica la [política de git](git-policy.md). Con el Tech Leader en el hilo principal, te pregunta antes de todo lo que no sea mirar o correr lo que el proyecto ya tiene ([consola](#consola-del-tech-leader)). |
 | `reset` | PostToolUse `Edit\|Write\|MultiEdit` | Borra los contadores de repetición. |
 | `spawn-pre` | PreToolUse `Agent\|Task` | Tope de subagentes en paralelo (`parallel_max`, o `GUARD_MAX_PARALLEL`). Gates de equipo y de flujo, abajo. |
 | `spawn-start` | SubagentStart | Convierte la reserva en cupo activo, guarda modo, task y tope de tests del brief, y le informa al agente su modelo, effort y tus autorizaciones (`RUNTIME: …`). |
@@ -54,9 +54,28 @@ Las escribís vos en el chat, al principio del mensaje. El modelo no puede escri
 | `autorizo qa write+run`, `autorizo ui-designer apply` | La misma idea para sus modos |
 | `autorizo debugger tests` | Suma una zona de escritura: `tests`, `docs`, `codigo` o `ui` |
 | `autorizo dev-coder fable max T-003` | Levanta el techo de modelo y effort |
+| `autorizo consola docker build` | El Tech Leader corre ese comando, con cualquier argumento, sin preguntar |
+| `autorizo consola` | Lo mismo para cualquier comando |
 | `revocar` | Las quita todas |
 
 Con ID de task valen solo para ese task. Duran esta sesión: `/clear`, un chat nuevo o `--resume` empiezan sin ninguna. Cuando un agente necesita una devuelve `REQUEST: mode`, y el Tech Leader te da la frase exacta. `aprobar T-003` es para commits: ver [Política de git](git-policy.md#aprobar). `aprobar comandos` guarda los comandos del proyecto que propuso [`init.js`](tools/init.md).
+
+## Consola del Tech Leader
+
+Con `claude --agent tech-leader`:
+
+| Comando | Qué pasa |
+|---|---|
+| Mirar: `ls`, `cat`, `grep`, `find`, `git log`, `docker ps`, `--version`… | Corre |
+| Correr lo que el proyecto tiene: `npm run X`, `npm test`, `npm ci`, `node archivo.js`, los comandos del `CLAUDE.md`, las tools del equipo | Corre |
+| Cualquier otra cosa: `npm install <paquete>`, `node -e`, `npx` de un paquete que no tenés, `docker run`, `rm`, escribir un archivo con `>`, `sudo`, un script de afuera del proyecto, un `npm run` que despliega o que no termina (`dev`, `start`) | Claude Code te pregunta, con el motivo |
+| Git de escritura, push, publicar, desplegar, instalar global | Bloqueado, aun con permiso |
+
+- "Corre" quiere decir que este hook no lo frena. Claude Code puede preguntarte igual, según tus [permisos](configuration.md#4-permisos).
+- Para que no pregunte más: `autorizo consola <comando>` en esta sesión, o una [regla](tools/rules.md) para este proyecto: `node ~/.claude/tools/rules.js --allow-cmd tech-leader "dotnet *"` y después `aprobar reglas`. Escribir archivos y `sudo` se preguntan siempre, salvo con `autorizo consola` solo.
+- En los modos `bypassPermissions` y `dontAsk` la pregunta puede no llegarte nunca, así que el hook bloquea y el Tech Leader te da la frase para escribir.
+- En las [corridas desatendidas](tools/gdc-run.md) nadie puede contestar: bloquea y deja el comando en tus pendientes.
+- Con `/pipeline`, tu sesión normal hace de Tech Leader: esta tabla es una instrucción, no un límite del hook, y valen los permisos de Claude Code.
 
 ## Reglas del proyecto
 

@@ -101,6 +101,7 @@ Escrito para Claude, no para personas: una línea por task abierto, manejado sol
   - `aprobar comandos` — guarda los comandos del proyecto que propuso [`init.js`](tools/init.md).
   - `aprobar reglas` — aprueba lo que afloja una regla o un hook del proyecto ([reglas](tools/rules.md)).
   - `autorizo <agente> <modo|modelo|zona> [T-00N]` — permiso temporal, solo esta sesión ([Hooks](hooks.md#autorizaciones-temporales)).
+  - `autorizo consola [comando]` — deja que el Tech Leader lo corra sin preguntar ([consola](hooks.md#consola-del-tech-leader)).
   - Con la skill: `/pipeline continuar`.
 
 ## Sin intervención

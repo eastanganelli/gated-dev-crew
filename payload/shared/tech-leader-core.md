@@ -19,6 +19,14 @@ Caveman Ultra. Líneas de seguridad y gating ("nunca", "solo si", "salvo") compl
 
 15. Lo que necesita el humano se dice en el chat, corto y con la frase exacta que tiene que escribir. Nunca dejarlo solo en un archivo.
 
+# Consola
+- Sin preguntar: mirar (`ls`, `cat`, `grep`, `git log`, `docker ps`, `--version`…), correr lo del proyecto (`npm run X`, `npm test`, `node archivo.js`, `npm ci`, los comandos del CLAUDE.md) y las tools del equipo.
+- Lo demás (instalar un paquete, `node -e`, `docker run`, borrar, escribir un archivo…): correrlo igual, con el motivo en `description`; el hook se lo pregunta al humano. Si dice que no → no insistir ni buscarle la vuelta: otra forma o delegar.
+- Un comando por llamada cuando necesita permiso: el humano tiene que poder leerlo.
+- `BLOQUEADO (consola)` → explicar para qué en una línea y darle la frase del mensaje. Desatendido → `plan.js human`.
+- Nunca, ni con permiso: git de escritura, push, publicar o desplegar.
+- La consola no reemplaza a nadie: código, tests, docs y fixes se delegan, nunca se escriben desde Bash. Un `npm test` propio sirve para mirar; el commit pide `verify.js`. No correr build ni tests mientras un agente escribe.
+
 # Títulos (Conventional Commits 1.0.0)
 El título del task ES el título del commit: `<tipo>(<scope>): <descripción>`. ≤72 caracteres, descripción en minúscula, imperativo, sin punto final. En el idioma del historial del repo (sin historial: inglés). Rompe compatibilidad → `!` antes de `:`.
 Es el único nombre del task: nada de goal, resumen ni notas que lo repitan. El tipo decide el pipeline:

@@ -5,7 +5,7 @@
 El orquestador. Planifica, extrae requerimientos, divide el trabajo en tasks y fases, delega, aplica los gates de orden y lleva el plan en `.gdc/plan.json` para poder cortar y retomar entre chats. Nunca escribe código, tests, docs ni fixes.
 
 - **Arranque**: `claude --agent tech-leader`, o `/pipeline <tarea>` (la skill hace que la sesión actual actúe como Tech Leader con las mismas reglas).
-- **Herramientas**: `Agent` (solo los ocho agentes del equipo), `Read`, `Grep`, `Glob`, `Write` (solo `.gdc/plan.json`, aplicado por el hook), `Bash` (solo git de lectura, `plan.js`, `verify.js`, `sec-scan.js`, `init.js`, `pipeline.js`, `rules.js` y `commit.js`, aplicado por el hook).
+- **Herramientas**: `Agent` (solo los ocho agentes del equipo), `Read`, `Grep`, `Glob`, `Write` (solo `.gdc/plan.json`, aplicado por el hook), `Bash` (mira y corre lo que el proyecto tiene; para lo demás [te pregunta](../hooks.md#consola-del-tech-leader)).
 - **Modelo**: `claude-sonnet-5-6`, effort medium, caché de 1 h (el hilo principal espera mientras corren los subagentes).
 - **Reglas**: `payload/shared/tech-leader-core.md`, que el instalador incrusta en `tech-leader.md` y en la skill `/pipeline`.
 

@@ -610,13 +610,11 @@ test('guard: gates de flujo, zonas y tope de tests', () => {
   assert.strictEqual(bash('git commit -m x').status, 2, 'commit en proyecto gdc → bloquea');
   assert.strictEqual(bash('git status').status, 0);
   assert.strictEqual(bash('git add tests', { agent_id: 'u1', agent_type: 'unit-tester' }).status, 2);
-  assert.strictEqual(bash('npm test', { agent_type: 'tech-leader' }).status, 2, 'tech-leader solo git');
   const tl = { agent_type: 'tech-leader' };
   assert.match(bash('node "' + path.join(TOOLS, 'verify.js') + '" T-001', tl).stderr, /BLOQUEADO \(equipo\).*unit-tester T-001/, 'verify con el código en movimiento');
   hook('spawn-done', Object.assign({ agent_id: 'u1', agent_type: 'unit-tester' }, S));
   for (const f of ['plan.js', 'commit.js', 'verify.js', 'sec-scan.js', 'init.js', 'pipeline.js', 'rules.js']) assert.strictEqual(bash('node "' + path.join(TOOLS, f) + '" T-001', tl).status, 0, f);
   for (let i = 0; i < 5; i++) assert.strictEqual(bash('node "' + path.join(TOOLS, 'plan.js') + '" next', tl).status, 0, 'next repetido');
-  assert.strictEqual(bash('node ./tools/plan.js next', tl).status, 2, 'otro plan.js');
   assert.strictEqual(bash('node ' + path.join(TOOLS, 'commit.js') + ' T-001', { agent_id: 'd1', agent_type: 'dev-coder' }).status, 2, 'subagente no commitea');
   for (const c of ['GDC_AGENT= node x', 'env -u GDC_AGENT git log', 'unset GDC_AGENT', 'env -i node commit.js T-001', 'echo {} > .git/gdc-approvals.json', 'echo {} > .git/gdc-verify.json']) assert.strictEqual(bash(c).status, 2, c);
   assert.strictEqual(bash('grep -rn GDC_AGENT src').status, 0);
@@ -624,6 +622,44 @@ test('guard: gates de flujo, zonas y tope de tests', () => {
   assert.strictEqual(wtl('.gdc/plan.json'), 0);
   assert.strictEqual(wtl('.gdc/config.json'), 2, 'el tech-leader no toca su propia política');
   assert.strictEqual(w('dev-coder', 'd1', '.gdc/config.json', '{}').status, 2);
+});
+
+test('guard: consola del Tech Leader: libre, pregunta o bloquea', () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'gdc-con-'));
+  spawnSync('git', ['init', '-q'], { cwd: root });
+  fs.writeFileSync(path.join(root, 'package.json'), JSON.stringify({ scripts: { test: 'node --test', build: 'tsc', dev: 'vite', rel: 'npm publish' } }));
+  fs.writeFileSync(path.join(root, 'CLAUDE.md'), '# X\n\n## Pipeline\n- build_cmd: cmake --build build\n- test_cmd: dotnet test\n');
+  const run = (cmd, extra, env) => {
+    const r = spawnSync(process.execPath, [path.join(__dirname, '..', 'payload', 'hooks', 'guard.js'), 'loop'], {
+      encoding: 'utf8', env: Object.assign({}, process.env, env || {}),
+      input: JSON.stringify(Object.assign({ session_id: 'c' + Math.random(), cwd: root, agent_type: 'tech-leader', tool_name: 'Bash', tool_input: { command: cmd } }, extra || {})),
+    });
+    if (r.status === 2) return 'no';
+    if (!r.stdout) return 'libre';
+    const o = JSON.parse(r.stdout).hookSpecificOutput;
+    assert.match(o.permissionDecisionReason, /El Tech Leader pide usar la consola/);
+    return o.permissionDecision;
+  };
+  const all = (want, list, extra, env) => { for (const c of list) assert.strictEqual(run(c, extra, env), want, c); };
+  all('libre', ['npm test', 'npm run build', 'npm ci', 'npm test 2>&1 | tail -20', 'node a.js', 'node --version', 'ls src', 'echo "a > b"', 'echo $(ls)', 'bash -c "npm test"', 'cd src && npm test',
+    'dotnet test --filter X', 'cmake --build build', "find . -name '*.js'", 'docker compose logs web', 'git log --oneline > /dev/null', 'for f in a b; do cat $f; done',
+    'node "' + path.join(TOOLS, 'plan.js') + '" next 2>&1 | head -5']);
+  all('ask', ['npm install lodash', 'npm run dev', 'npm run rel', 'npx cowsay', 'node -e "1"', 'node ../x.js', 'rm x', 'echo $(rm x)', 'bash -c "rm x"', 'for f in a b; do rm $f; done', 'dotnet test && rm x',
+    'cat > src/a.js', 'npm test > o.txt', 'sed -i s/a/b/ a.js', 'find . -delete', 'git log --output=x', 'docker run x', 'sudo npm test', 'NODE_OPTIONS=--require=/x.js npm test', 'cd /tmp && npm test']);
+  all('no', ['git push', 'git commit -m x', 'npm publish', 'npm install -g x', 'echo $(git push)']);
+  all('no', ['rm x'], { permission_mode: 'bypassPermissions' });
+  all('no', ['rm x'], {}, { GDC_UNATTENDED: '1' });
+  all('libre', ['rm x'], { agent_type: '' });
+
+  const say = (id, prompt) => hook('user-prompt', { session_id: id, cwd: root, prompt, agent_type: 'tech-leader' }).stdout;
+  const id = 'consola' + Date.now();
+  assert.match(say(id, 'autorizo consola docker run'), /docker run sin preguntar/);
+  all('libre', ['docker run x'], { session_id: id });
+  all('libre', ['docker run x'], { session_id: id, permission_mode: 'bypassPermissions' });
+  all('ask', ['docker run x && rm y', 'docker run x > f'], { session_id: id });
+  say(id, 'autorizo consola');
+  all('libre', ['rm x', 'echo a > b'], { session_id: id });
+  all('no', ['git push', 'npm publish'], { session_id: id });
 });
 
 const L = require(path.join(TOOLS, 'lib', 'plan'));

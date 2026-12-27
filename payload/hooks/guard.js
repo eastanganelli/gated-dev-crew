@@ -8,6 +8,7 @@
  *                         herramientas (tienen que pasar por ~/.claude/tools/ensure-tools.js) y todo lo que
  *                         publica o despliega.
  *                         Git: en subagentes del equipo y en proyectos con .gdc/ o commit_policy,
+ *                         Tech Leader: lo que no es mirar ni correr lo del proyecto, se le pregunta al humano.
  *                         aplica tools/lib/git-policy.js (commits solo por tools/commit.js; push, el humano).
  *   guard.js user-prompt  UserPromptSubmit: registra lo que el humano autoriza en el chat. El modelo no
  *                         puede escribirlo por él. "aprobar T-001" (commit con su identidad),
@@ -250,6 +251,10 @@ const granted = (p, agent, task, ok) => loadGrants(p).some((g) => g.agent === ag
 
 // "autorizo a unit-tester write+run T-003", "autorizo dev-coder fable max", "autorizo debugger tests"
 function parseGrant(line) {
+  // "autorizo consola", "autorizo consola docker build": lo que el Tech Leader puede correr sin preguntar
+  const c = /^\s*(?:autorizo|autorizar|authorize)\s+(?:(?:al?\s+)?tech-leader\s+)?(?:la\s+)?(?:consola|console)(?:\s+(.+?))?\s*$/i.exec(line);
+  if (c && /^(para|por|porfa\w*|solo|así|asi|que|en)\b/i.test(c[1] || '')) return { error: 'no entendí qué comando. Formato: autorizo consola [comando], por ejemplo: autorizo consola docker build' };
+  if (c) return { agent: 'tech-leader', zones: [], cmd: (c[1] || '*').replace(/^["'`]|["'`]$/g, '') };
   const m = /^(?:autorizo|autorizar|authorize)\s+(?:al?\s+)?([a-z-]+)\s*(.*)$/.exec(plain(line).trim());
   if (!m) return null;
   const g = { agent: m[1], zones: [] };
@@ -270,7 +275,7 @@ function parseGrant(line) {
   return g;
 }
 const modeList = (a) => (MODES[a] ? MODES[a].join(' | ') + ' | ' : '');
-const showGrant = (g) => [g.agent, g.mode, g.model, g.effort].concat(g.zones || [], g.task ? ['solo ' + g.task] : []).filter(Boolean).join(' ');
+const showGrant = (g) => (g.cmd ? 'el Tech Leader puede correr ' + (g.cmd === '*' ? 'cualquier comando en la consola' : g.cmd) + ' sin preguntar; git de escritura y publicar siguen bloqueados' : '') || [g.agent, g.mode, g.model, g.effort].concat(g.zones || [], g.task ? ['solo ' + g.task] : []).filter(Boolean).join(' ');
 
 // Contexto del proyecto para los controles de git y escritura (null si faltan las libs).
 function projectCtx(p) {
@@ -317,6 +322,7 @@ const PROTECTED_RE = /GDC_(AGENT|COMMIT)\s*=|(\bunset|\s-u|--unset|Remove-Item)\
 function ownTool(seg) {
   if (!/^node(\.exe)?$/i.test(String(seg[0]).split(/[\\/]/).pop())) return false;
   const f = String(seg[1] || '')
+    .replace(/^\/([a-z])\//i, (m, d) => (process.platform === 'win32' ? d + ':/' : m)) // Git Bash: /c/Users
     .replace(/^~(?=[\\/])/, os.homedir())
     .replace(/^\$(?:\{HOME\}|HOME)(?=[\\/])/, os.homedir())
     .replace(/^\$(?:\{CLAUDE_CONFIG_DIR\}|CLAUDE_CONFIG_DIR)(?=[\\/])/, process.env.CLAUDE_CONFIG_DIR || '');
@@ -335,22 +341,58 @@ function gitGuard(p) {
   const cmd = String((p.tool_input || {}).command || '');
   if (PROTECTED_RE.test(cmd)) block('BLOQUEADO: las marcas y autorizaciones del equipo (GDC_AGENT, gdc-*.json, claude-guard) y las reglas (.gdc/config.json, .gdc/hook.js, gdc.json) solo las maneja el humano. Reglas: tools/rules.js.');
   if (!isMainThread(p) && /\btools[\\/]+(commit|plan|verify|init|rules)\.js\b/.test(cmd)) block('BLOQUEADO: plan.js, verify.js, init.js, rules.js y commit.js son del orquestador; reportar y terminar.');
-  if (String(p.agent_type || '') === 'tech-leader' && isMainThread(p)) {
-    const { segments, subs } = G.tokenize(cmd);
-    const prog = (seg) => {
-      let i = 0;
-      while (i < seg.length && /^[A-Za-z_][A-Za-z0-9_]*=/.test(seg[i])) i++;
-      return String(seg[i] || '').replace(/\\/g, '/').split('/').pop().replace(/\.exe$/i, '').toLowerCase();
-    };
-    const okProg = ['git', 'cd', 'head', 'tail', 'grep', 'wc', 'cat'];
-    if (subs.length || segments.some((x) => !okProg.includes(prog(x)) && !ownTool(x))) {
-      block('BLOQUEADO: el tech-leader solo usa Bash para git de lectura, tools/plan.js, tools/verify.js (build y tests), tools/sec-scan.js, tools/init.js, tools/pipeline.js, tools/rules.js y tools/commit.js (sin $() ni backticks). Lo demás se delega.');
-    }
-  }
   const r = G.check(cmd, {});
   if (!r.ok) {
     block('BLOQUEADO (git): ' + r.reason + '. Commits: solo el orquestador, con node "' + TOOLS_REF + '/commit.js" T-00N (task en done). Push, reset, rebase, etc.: el humano.');
   }
+}
+
+// ------------------------------------------------------------------ consola del Tech Leader
+// Mirar y correr lo del proyecto es libre (lib/console.js). Lo demás se le pregunta al humano, en el momento.
+// Devuelve el motivo para preguntar, o ''. Corre después de los bloqueos: git de escritura, publicar, etc.
+function consoleGate(p, x, allowed) {
+  if (String(p.agent_type || '') !== 'tech-leader' || !isMainThread(p) || allowed) return '';
+  const K = lib('console');
+  if (!K || !x) return '';
+  const cmd = String((p.tool_input || {}).command || '');
+  const cfg = x.ctx.cfg;
+  const project = [cfg].concat(Object.values(cfg.modules)).flatMap((c) => Object.entries(c).filter(([k, v]) => /_cmd$/.test(k) && v && !/^none$/i.test(v)).map(([, v]) => v))
+    .flatMap((v) => x.R.pieces(K.plain(v.replace(/\S*\{files\}|\s--?[\w-]+[ =]"?[^"\s]*<[^<>]+>"?/g, ' '))).map((c) => c.trim())).filter(Boolean);
+  const ctx = { cwd: path.resolve(p.cwd || process.cwd()), root: x.ctx.root, own: ownTool, project, risky: (t) => PUBLISH_RE.test(t) || !(lib('git-policy').check(t, {}).ok) };
+  const mine = loadGrants(p).filter((g) => g.cmd);
+  const free = (c) => (x.R.command(x.r, 'tech-leader', c) || {}).ok || mine.some((g) => g.cmd === '*' || x.R.covers(g.cmd, c));
+  const parts = x.R.pieces(K.plain(cmd));
+  const first = [];
+  const why = parts.map((c, i) => {
+    const s = K.bare(parts.tokens[i]);
+    if (K.progOf(s[0]) === 'cd') { // cd afuera && npm test: ya no es este proyecto
+      const to = String(s[1] || '~').replace(/^~/, os.homedir()).replace(/^\/([a-z])\//i, (m, d) => (process.platform === 'win32' ? d + ':/' : m));
+      ctx.cwd = path.resolve(ctx.cwd, to);
+      const rel = path.relative(ctx.root, ctx.cwd);
+      ctx.outside = /[$`]/.test(to) || rel.startsWith('..') || path.isAbsolute(rel);
+    }
+    const w = free(c) || free(s.join(' ')) ? '' : K.reason(s, ctx);
+    if (w) first.push(K.hint(s));
+    return w;
+  }).filter(Boolean);
+  const all = mine.some((g) => g.cmd === '*');
+  const around = all ? '' : K.around(cmd);
+  if (around) why.push(around);
+  const file = K.writesTo(cmd);
+  if (file && !all) why.push('escribe en ' + file);
+  // bash -c y similares: lo que importa es lo de adentro, que ya se miró.
+  const real = [...new Set(why)].filter((w) => !(/^(bash|sh|zsh|dash|pwsh|powershell|cmd)$/.test(w) && parts.length > 1 && /\s(-\w*c|-Command|\/c)\s/i.test(cmd)));
+  if (!real.length) return '';
+  // sudo y escribir archivos se preguntan siempre: autorizar el comando no alcanza.
+  return { why: real.slice(0, 3).join(' · '), first: around || file ? '' : first.find((f) => !/^(bash|sh|zsh|pwsh|cmd)( |$)/.test(f)) || first[0] };
+}
+function askHuman(p, ask) {
+  if (!ask) return;
+  // Donde no aparece la pregunta, un "ask" se aprobaría o se perdería solo.
+  if (process.env.GDC_UNATTENDED) block('BLOQUEADO (consola): necesita el OK del humano (' + ask.why + ') y no hay nadie para darlo. Buscar otra forma, o plan.js human "correr: ' + String((p.tool_input || {}).command || '').slice(0, 120).replace(/"/g, "'") + '".');
+  if (/^(bypassPermissions|dontAsk)$/.test(String(p.permission_mode || ''))) block('BLOQUEADO (consola): necesita el OK del humano: ' + ask.why + '. Explicarle para qué en una línea y pedirle que escriba: autorizo consola' + (ask.first ? ' ' + ask.first : ' (vale para todos los comandos de esta sesión), o que lo corra él'));
+  process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: 'ask',
+    permissionDecisionReason: 'El Tech Leader pide usar la consola: ' + ask.why + '.' + (ask.first ? ' Para no volver a preguntar en esta sesión, escribí en el chat: autorizo consola ' + ask.first : '') } }));
 }
 
 // ------------------------------------------------------------------ flujo (spawn-pre)
@@ -828,8 +870,12 @@ const modes = {
         );
       }
     }
+    const ask = p.tool_name === 'Bash' ? consoleGate(p, x, allowed) : '';
     // plan.js y commit.js cambian estado: repetir "next" es normal y reinicia el conteo.
-    if (p.tool_name === 'Bash' && /\btools[\\/]+(commit|plan)\.js\b/.test(String((p.tool_input || {}).command || ''))) return modes.reset(p);
+    if (p.tool_name === 'Bash' && /\btools[\\/]+(commit|plan)\.js\b/.test(String((p.tool_input || {}).command || ''))) {
+      modes.reset(p);
+      return askHuman(p, ask);
+    }
     const agent = String(p.agent_id || 'main');
     const raw = String(p.tool_name || '') + JSON.stringify(p.tool_input || {});
     const key = agent + ':' + crypto.createHash('sha1').update(raw).digest('hex');
@@ -846,6 +892,7 @@ const modes = {
         'Cambiar de enfoque o reportar BLOQUEADO. No reintentar igual.'
       );
     }
+    askHuman(p, ask);
   },
 
   reset(p) {

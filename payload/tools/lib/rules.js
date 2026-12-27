@@ -108,15 +108,21 @@ function pieces(cmd, depth) {
   const { tokenize } = require('./git-policy');
   const { segments, subs } = tokenize(cmd);
   const out = [];
+  out.tokens = [];
+  const more = (x) => {
+    out.push(...x);
+    out.tokens.push(...x.tokens);
+  };
   for (let s of segments) {
     while (s.length && (/^[A-Za-z_]\w*=/.test(s[0]) || /^(sudo|env|command|exec|nohup|time)$/.test(s[0]))) s = s.slice(1);
     if (!s.length) continue;
     out.push(s.join(' '));
+    out.tokens.push(s);
     const prog = s[0].replace(/\\/g, '/').split('/').pop().replace(/\.exe$/i, '').toLowerCase();
     const i = SHELLS.test(prog) ? s.findIndex((x) => /^(-\w*c|-Command|\/c)$/i.test(x)) : -1;
-    if (i > 0 && (depth || 0) < 4) out.push(...pieces(s.slice(i + 1).join(' '), (depth || 0) + 1));
+    if (i > 0 && (depth || 0) < 4) more(pieces(s.slice(i + 1).join(' '), (depth || 0) + 1));
   }
-  for (const x of subs) if ((depth || 0) < 4) out.push(...pieces(x, (depth || 0) + 1));
+  for (const x of subs) if ((depth || 0) < 4) more(pieces(x, (depth || 0) + 1));
   return out;
 }
 const command = (r, agent, piece) => decide(r, agent, (g) => cmdRe(g).test(piece), 'deny_cmd', 'allow_cmd');
@@ -157,4 +163,6 @@ function runHook(r, payload) {
   return j && j.decision === 'allow' ? { ok: true } : null;
 }
 
-module.exports = { load, trust, pending, path: path_, pieces, command, off, text, runHook, localFile, readJson, HOOK, LISTS, TRUST };
+const covers = (pattern, piece) => cmdRe(pattern).test(piece);
+
+module.exports = { covers, load, trust, pending, path: path_, pieces, command, off, text, runHook, localFile, readJson, HOOK, LISTS, TRUST };

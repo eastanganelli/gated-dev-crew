@@ -12,7 +12,7 @@ On Linux and macOS it is launched through `hooks/run.sh`, which finds node even 
 
 | Mode | Event (matcher) | What it does |
 |---|---|---|
-| `loop` | PreToolUse `Bash\|Grep\|Glob\|Read` | Blocks the same call repeated `GUARD_MAX_REPEAT` times with no file change in between. For crew agents, blocks downloads and global installs (`curl -o`, `wget`, `curl \| sh`, `winget`, `pip install`, `npm -g`, `go install`…) and points to `ensure-tools.js`; it also blocks publishing, deploying and changing the cloud (`docker push`, `npm publish`, `kubectl apply`, `terraform apply`, `az`/`aws`/`gcloud` that create or change…): that is always yours. Applies the [git policy](git-policy.md). For the Tech Leader in the main thread, allows only read-only git, `plan.js`, `verify.js`, `sec-scan.js`, `init.js`, `pipeline.js`, `rules.js` and `commit.js` (plus `cd`, `head`, `tail`, `grep`, `wc`, `cat`). |
+| `loop` | PreToolUse `Bash\|Grep\|Glob\|Read` | Blocks the same call repeated `GUARD_MAX_REPEAT` times with no file change in between. For crew agents, blocks downloads and global installs (`curl -o`, `wget`, `curl \| sh`, `winget`, `pip install`, `npm -g`, `go install`…) and points to `ensure-tools.js`; it also blocks publishing, deploying and changing the cloud (`docker push`, `npm publish`, `kubectl apply`, `terraform apply`, `az`/`aws`/`gcloud` that create or change…): that is always yours. Applies the [git policy](git-policy.md). For the Tech Leader in the main thread, asks you before anything beyond looking around and running what the project already has ([console](#tech-leader-console)). |
 | `reset` | PostToolUse `Edit\|Write\|MultiEdit` | Clears the repeat counters. |
 | `spawn-pre` | PreToolUse `Agent\|Task` | Caps parallel subagents (`parallel_max`, or `GUARD_MAX_PARALLEL`). Team and flow gates, below. |
 | `spawn-start` | SubagentStart | Turns the reservation into an active slot, remembers the brief's mode, task and test budget, and tells the agent its model, effort and your authorizations (`RUNTIME: …`). |
@@ -54,9 +54,28 @@ You type them in the chat, at the start of the message. The model cannot write t
 | `autorizo qa write+run`, `autorizo ui-designer apply` | Same idea for their modes |
 | `autorizo debugger tests` | Adds a write zone: `tests`, `docs`, `codigo` or `ui` |
 | `autorizo dev-coder fable max T-003` | Lifts the model and effort ceiling |
+| `autorizo consola docker build` | The Tech Leader runs that command, with any arguments, without asking |
+| `autorizo consola` | Same for any command |
 | `revocar` | Removes all of them |
 
 With a task ID it applies only to that task. They last for this session: `/clear`, a new chat or `--resume` start with none. When an agent needs one it returns `REQUEST: mode`, and the Tech Leader gives you the exact phrase. `aprobar T-003` is for commits: see [Git policy](git-policy.md#approving). `aprobar comandos` saves the project commands that [`init.js`](tools/init.md) proposed.
+
+## Tech Leader console
+
+With `claude --agent tech-leader`:
+
+| Command | What happens |
+|---|---|
+| Look: `ls`, `cat`, `grep`, `find`, `git log`, `docker ps`, `--version`… | Runs |
+| Run what the project has: `npm run X`, `npm test`, `npm ci`, `node file.js`, the commands in `CLAUDE.md`, the crew's tools | Runs |
+| Anything else: `npm install <package>`, `node -e`, `npx` of a package you do not have, `docker run`, `rm`, writing a file with `>`, `sudo`, a script outside the project, an `npm run` that deploys or never ends (`dev`, `start`) | Claude Code asks you, with the reason |
+| Git that writes, push, publish, deploy, global installs | Blocked, even with permission |
+
+- "Runs" means this hook does not stop it. Claude Code may still ask, according to your own [permissions](configuration.md#4-permissions).
+- To stop being asked: `autorizo consola <command>` for this session, or a [rule](tools/rules.md) for this project: `node ~/.claude/tools/rules.js --allow-cmd tech-leader "dotnet *"` and then `aprobar reglas`. Writing files and `sudo` are always asked, except with `autorizo consola` alone.
+- In `bypassPermissions` and `dontAsk` modes the question may never reach you, so the hook blocks and the Tech Leader gives you the phrase to type.
+- In [unattended runs](tools/gdc-run.md) nobody can answer: it blocks and leaves the command in your pending list.
+- With `/pipeline` your normal session acts as Tech Leader: this table is an instruction, not a hook limit, and Claude Code's permissions apply.
 
 ## Project rules
 

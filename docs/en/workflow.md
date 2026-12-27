@@ -101,6 +101,7 @@ Written for Claude, not for people: one line per open task, handled only through
   - `aprobar comandos` — save the project commands proposed by [`init.js`](tools/init.md).
   - `aprobar reglas` — approve what a project rule or hook loosens ([rules](tools/rules.md)).
   - `autorizo <agent> <mode|model|zone> [T-00N]` — temporary permission, this session only ([Hooks](hooks.md#temporary-authorizations)).
+  - `autorizo consola [command]` — lets the Tech Leader run it without asking ([console](hooks.md#tech-leader-console)).
   - With the skill: `/pipeline continuar`.
 
 ## Unattended runs
