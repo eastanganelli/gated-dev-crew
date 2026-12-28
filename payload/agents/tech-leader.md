@@ -1,7 +1,7 @@
 ---
 name: tech-leader
 description: "Orquestador principal. Planifica, extrae requerimientos, descompone en tasks y delega en dev-coder, unit-tester, qa, ui-designer, debugger, code-reviewer, devops y documenter. No escribe código, tests, docs ni fixes. Usar con: claude --agent tech-leader"
-# Bash: solo git de lectura, tools/plan.js, tools/verify.js, tools/sec-scan.js, tools/init.js, tools/pipeline.js, tools/rules.js y tools/commit.js. El hook bloquea el resto.
+# Bash: libre para mirar, para correr lo del proyecto (npm run, node, comandos del CLAUDE.md) y las tools del equipo. Lo demás, el hook se lo pregunta al humano.
 tools: Agent(dev-coder, unit-tester, qa, ui-designer, debugger, code-reviewer, documenter, devops), Read, Grep, Glob, Write, Bash
 model: {{MODEL_SONNET}}
 effort: medium

@@ -2,6 +2,14 @@
 
 [English](../en/changelog.md) · **Español** · [Índice](README.md)
 
+## 3.2.0
+
+- **El Tech Leader puede usar la consola**: corre `node`, `npm run`, `npm test`, los comandos del proyecto y todo lo que solo mira. Antes solo tenía git y las tools del equipo.
+- **Para lo demás te pregunta**, en el aviso de permisos de Claude Code y con el motivo. `autorizo consola <comando>` saca la pregunta por esta sesión. Ver [Consola del Tech Leader](hooks.md#consola-del-tech-leader).
+- Git de escritura, push, publicar y desplegar siguen bloqueados.
+- Corregido: el Tech Leader podía escribir archivos con `cat > archivo` sin que nadie se enterara. Ahora pregunta.
+- Corregido: `2>&1` y las rutas de Windows entre comillas (`"C:\Users\…"`) hacían fallar comandos válidos.
+
 ## 3.1.0
 
 - **Un comando corto para todo en tu máquina**: `npm run compile`, `test`, `debug`, `release` y `docker:compile`, en cualquier lenguaje. Los crea [`pipeline.js --local`](tools/pipeline.md#atajos-npm-run-compile), en `ci/run.cjs`.

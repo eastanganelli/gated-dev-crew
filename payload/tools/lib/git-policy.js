@@ -76,7 +76,8 @@ function tokenize(cmd) {
     } else if (c === '"') {
       i++;
       for (; i < s.length && s[i] !== '"'; i++) {
-        if (s[i] === '\\' && i + 1 < s.length) tok += s[++i];
+        // Entre comillas dobles, la barra solo escapa esto: "C:\\Users" es una ruta de Windows.
+        if (s[i] === '\\' && i + 1 < s.length && '"\\$`\n'.includes(s[i + 1])) tok += s[++i];
         else if (s[i] === '$' && s[i + 1] === '(') {
           const [inner, j] = grab(i + 2, '(', ')');
           subs.push(inner);

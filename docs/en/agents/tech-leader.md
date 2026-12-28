@@ -5,7 +5,7 @@
 The orchestrator. It plans, extracts requirements, splits work into tasks and phases, delegates, applies the order gates and keeps the plan in `.gdc/plan.json` so work can be paused and resumed across chats. It never writes code, tests, docs or fixes.
 
 - **Start**: `claude --agent tech-leader`, or `/pipeline <task>` (the skill makes the current session act as Tech Leader with the same rules).
-- **Tools**: `Agent` (only the eight crew agents), `Read`, `Grep`, `Glob`, `Write` (only `.gdc/plan.json`, enforced), `Bash` (only read-only git, `plan.js`, `verify.js`, `sec-scan.js`, `init.js`, `pipeline.js`, `rules.js` and `commit.js`, enforced).
+- **Tools**: `Agent` (only the eight crew agents), `Read`, `Grep`, `Glob`, `Write` (only `.gdc/plan.json`, enforced), `Bash` (looks around and runs what the project has; for anything else it [asks you](../hooks.md#tech-leader-console)).
 - **Model**: `claude-sonnet-5-6`, effort medium, 1 h prompt cache (the main thread waits while subagents run).
 - **Rules**: `payload/shared/tech-leader-core.md`, embedded at install time into `tech-leader.md` and the `/pipeline` skill.
 

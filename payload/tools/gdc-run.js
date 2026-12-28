@@ -78,7 +78,7 @@ function runClaude(prompt) {
     shell: process.platform === 'win32',
     encoding: 'utf8',
     // Claude Code corta a los 10 min lo que siga en segundo plano: un task largo quedaría por la mitad.
-    env: Object.assign({ CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '3600000' }, process.env),
+    env: Object.assign({ CLAUDE_CODE_PRINT_BG_WAIT_CEILING_MS: '3600000' }, process.env, { GDC_UNATTENDED: '1' }),
   });
   if (r.error) return { ok: false, why: 'no se pudo ejecutar ' + cmd + ' (' + r.error.code + ')' };
   return { ok: r.status === 0, why: 'claude salió con código ' + r.status };

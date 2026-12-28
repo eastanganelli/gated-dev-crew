@@ -2,6 +2,14 @@
 
 **English** · [Español](../es/changelog.md) · [Docs index](README.md)
 
+## 3.2.0
+
+- **The Tech Leader can use the console**: it runs `node`, `npm run`, `npm test`, the project's commands and anything that only looks around. Before, it only had git and the crew's tools.
+- **For anything else it asks you**, in Claude Code's own permission prompt and with the reason. `autorizo consola <command>` stops the question for this session. See [Tech Leader console](hooks.md#tech-leader-console).
+- Git that writes, push, publish and deploy are still blocked.
+- Fixed: the Tech Leader could write files with `cat > file` without anyone noticing. Now it asks.
+- Fixed: `2>&1` and Windows paths in quotes (`"C:\Users\…"`) made valid commands fail.
+
 ## 3.1.0
 
 - **One short command for everything on your machine**: `npm run compile`, `test`, `debug`, `release` and `docker:compile`, in any language. [`pipeline.js --local`](tools/pipeline.md#shortcuts-npm-run-compile) creates them, in `ci/run.cjs`.
