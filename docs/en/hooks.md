@@ -40,6 +40,14 @@ Lets several agents work at once only when it is safe: the table is in [Workflow
 
 **File ownership** (`write-guard`): a file belongs to the open task that lists it, or to the first one that writes it. An agent on another task gets `lo está usando T-00N`. When several agents of the same type start together, the hook tells them apart by reading the `task_id` in each one's transcript; if it cannot, it does not enforce ownership.
 
+An agent holds its slot until it ends. Claude Code does not always fire SubagentStop (for example, at the turn limit): in that case the hook reads the end notice in the session transcript. If the notice arrived and the slot is still taken, write `liberar T-001` (or `liberar qa` when it has no task). Make sure that agent is no longer working.
+
+Two tasks clash when they name the same file, or when one names a folder that contains what the other names.
+
+## Turns
+
+The hook counts each subagent's turns. With 4 left it warns the agent, and the last one is kept for the report: anything unfinished goes in a `PARTIAL` line. The cap is 15 for `dev-coder`, `debugger` and `code-reviewer`, 20 for `unit-tester` and `ui-designer`, 25 for `qa` and `devops`, and 10 for `documenter`. `level: hard` or `max` doubles it. Each agent's `maxTurns` is higher on purpose: it is the fallback, and it cuts without a report.
+
 ## Power gate
 
 Applies to every crew agent: `level: hard|max` in the brief requires the matching `model`/`effort`, and going above `model_max`/`effort_max` requires your authorization. See [Configuration](configuration.md#power-per-task).
@@ -57,6 +65,7 @@ You type them in the chat, at the start of the message. The model cannot write t
 | `autorizo consola docker build` | The Tech Leader runs that command, with any arguments, without asking |
 | `autorizo consola` | Same for any command |
 | `revocar` | Removes all of them |
+| `liberar T-001` | Frees the slot of an agent that has ended but is still recorded as active |
 
 With a task ID it applies only to that task. They last for this session: `/clear`, a new chat or `--resume` start with none. When an agent needs one it returns `REQUEST: mode`, and the Tech Leader gives you the exact phrase. `aprobar T-003` is for commits: see [Git policy](git-policy.md#approving). `aprobar comandos` saves the project commands that [`init.js`](tools/init.md) proposed.
 

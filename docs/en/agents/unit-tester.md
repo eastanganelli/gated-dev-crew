@@ -6,7 +6,7 @@ Unit tests for one task, and only for what changed. UI and API tests are not its
 
 - **Runs**: step c, after `dev-coder DONE`. Only for types `feat`, `fix` and `test`.
 - **Input**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, optional `cov_cmd`.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Haiku / low in `run`), max 20 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Haiku / low in `run`), max 20 turns (twice that with `level: hard`).
 
 ## Modes
 

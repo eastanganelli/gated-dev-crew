@@ -2,6 +2,15 @@
 
 [English](../en/changelog.md) · **Español** · [Índice](README.md)
 
+## 3.3.0
+
+- **Un agente cortado ya no traba el plan**: si termina por límite de turnos, error o cancelación, su cupo se libera solo. Si igual queda tomado, escribí `liberar T-001`. Ver [Gate de equipo](hooks.md#gate-de-equipo).
+- **Un agente sin turnos entrega lo que hizo**: el hook le avisa antes y le reserva el último para el reporte. Con `level: hard` o `max` tiene el doble. Ver [Turnos](hooks.md#turnos).
+- Corregido: el fin de un agente podía liberar el cupo de otro que seguía trabajando.
+- Corregido: `plan.js` y el hook no veían que una carpeta y algo de adentro son lo mismo, y daban los dos tasks como listos a la vez.
+- `plan.js check` avisa si un task declara carpetas o más de 5 archivos.
+- `plan.js note` y `human` rechazan una línea de más de 600 caracteres en vez de cortarla, y `next` marca las notas de tasks ya cerrados.
+
 ## 3.2.0
 
 - **El Tech Leader puede usar la consola**: corre `node`, `npm run`, `npm test`, los comandos del proyecto y todo lo que solo mira. Antes solo tenía git y las tools del equipo.

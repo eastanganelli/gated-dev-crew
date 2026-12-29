@@ -5,7 +5,7 @@
 Arregla la falla, no el test ni la arquitectura, y verifica el fix por su cuenta.
 
 - **Entrada**: un bloque `FAIL` de [`verify.js`](../tools/verify.md), `unit-tester` o `qa` (`build-fail`, `test-fail` o `PROD BUG`), líneas `SECRET`/`SAST` de [`verify.js`](../tools/verify.md) o [`sec-scan.js`](../tools/sec-scan.md), o líneas `REVIEW` de [`code-reviewer`](code-reviewer.md), más `test_cmd`. Las fallas `A11Y` van a `ui-designer`; los hallazgos `SCA`, a vos.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / high (Opus / high en tasks difíciles), máx. 15 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / high (Opus / high en tasks difíciles), máx. 15 turnos (el doble con `level: hard`).
 
 ## Flujo
 

@@ -133,12 +133,20 @@ const phaseOf = (t) => t.phase || 1;
 const pendingDeps = (p, t) => (t.deps || []).filter((d) => !p.closed.includes(d));
 // Todo lo que el task toca o va a tocar.
 const claimed = (t) => new Set((t.files || []).concat(t.changed || []).map(stripRange).filter(Boolean));
+// 'src/x/' y 'src/x/**' son la carpeta src/x; '.' es todo el repo ('').
+const area = (f) => f.replace(/(^|\/)[^/]*\*.*$/, '').replace(/\/+$/, '').replace(/^\.$/, '');
+const inside = (f, dir) => dir === '' || f === dir || f.startsWith(dir + '/');
+const overlap = (a, b) => inside(area(a), area(b)) || inside(area(b), area(a));
+// El task tiene ese archivo, o una carpeta que lo contiene.
+const covers = (t, rel) => [...claimed(t)].some((f) => inside(rel, area(f)));
 // Por qué el task `a` no puede ir a la vez que `b`. '' = puede.
 function conflict(a, b) {
   const fa = claimed(a);
   const fb = claimed(b);
-  const both = [...fa].find((f) => fb.has(f));
-  if (both) return 'comparte ' + both + ' con ' + b.id;
+  for (const f of fa) {
+    const g = [...fb].find((x) => overlap(f, x));
+    if (g) return 'comparte ' + f + (g === f ? '' : ' (' + g + ')') + ' con ' + b.id;
+  }
   if (!fa.size || !fb.size) return 'sin files: no se sabe si choca con ' + b.id;
   // Cambiar dependencias reinstala paquetes: afecta a todos los que estén trabajando.
   const ma = [...fa].find(isManifest);
@@ -176,6 +184,27 @@ function waves(p, max) {
   return out;
 }
 
+// Tasks más grandes de lo que un agente puede cerrar en una corrida.
+const MAX_FILES = 5;
+function oversized(root, p) {
+  const isDir = (f) => {
+    if (/\/$|\*/.test(f) || area(f) === '') return true;
+    try { return fs.statSync(path.join(root, f)).isDirectory(); } catch (e) { return false; }
+  };
+  return p.tasks.filter(isTodo).map((t) => {
+    const l = [...new Set((t.files || []).map(stripRange).filter(Boolean))];
+    const dirs = l.filter(isDir);
+    const why = [dirs.length ? 'declara carpetas (' + dirs.join(', ') + ')' : '', l.length > MAX_FILES ? 'declara ' + l.length + ' archivos' : ''].filter(Boolean);
+    return why.length ? t.id + ' ' + why.join(' y ') + ': partirlo en tasks de hasta ' + MAX_FILES + ' archivos, nombrados uno por uno' : '';
+  }).filter(Boolean);
+}
+
+// Tasks que una nota nombra, si ya no queda ninguno abierto. [] = la nota sigue vigente.
+function staleRefs(p, note) {
+  const ids = [...new Set(String(note).match(/\bT-\d{3,}\b/g) || [])];
+  return ids.some((id) => find(p, id)) ? [] : ids;
+}
+
 // Fase del trabajo que queda (los bloqueados no cuentan).
 const openPhase = (p) => {
   const l = p.tasks.filter(isOpen).map(phaseOf);
@@ -210,4 +239,4 @@ function fold(p, t) {
   return p.tasks.length ? '' : 'SIN TASKS: hacer el cierre del plan';
 }
 
-module.exports = { STATUS, LEVELS, SURFACES, file, lastFile, findRoot, load, save, stringify, validate, stripRange, taskPaths, find, inFlight, claimed, pendingDeps, conflict, schedule, waves, openPhase, phaseOf, state, summary, fold };
+module.exports = { STATUS, LEVELS, SURFACES, file, lastFile, findRoot, load, save, stringify, validate, stripRange, taskPaths, find, inFlight, claimed, covers, oversized, staleRefs, pendingDeps, conflict, schedule, waves, openPhase, phaseOf, state, summary, fold };

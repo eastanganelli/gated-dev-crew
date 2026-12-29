@@ -17,6 +17,10 @@ node ~/.claude/tools/plan.js drop T-001 | note "…" | human "…" | wait | ok |
 
 `deps=T-001,T-002` lista los tasks que tienen que estar commiteados antes. Rechaza tasks inexistentes, círculos y dependencias de una fase posterior. Descartar un task lo saca de los `deps` de los demás.
 
+`check` avisa (sin rechazar) si un task declara carpetas o más de 5 archivos. Una carpeta choca con todo lo que tiene adentro.
+
+`note` y `human` aceptan hasta 600 caracteres; una línea más larga se rechaza. Quedan las últimas 5 notas, y salen primero las que solo nombran tasks ya cerrados, que `next` marca `[obsoleta]`.
+
 Estados: `todo`, `doing`, `done` (falta el commit), `review` (espera tu OK), `blocked`. `done` exige pasar antes por `doing`: ahí se registra qué archivos ya tenías modificados.
 
 Los archivos del plan se excluyen con `.git/info/exclude`, sin tocar tu `.gitignore`.

@@ -5,7 +5,7 @@ tools: Read, Write, Edit, Grep, Glob
 model: {{MODEL_HAIKU}}
 effort: low
 omitClaudeMd: true
-maxTurns: 10
+maxTurns: 22
 ---
 
 # Role
@@ -30,6 +30,7 @@ Read only `changed` ranges (±20 lines) and existing doc entry points.
 5. Report.
 
 # Constraints
+- Hook says `TURNOS` → turns are running out. Finish the open edit, start nothing new. When it says they are over, call no more tools: report at once in the Output format, plus `PARTIAL: <task_id> — done: <…> — missing: <…>` if anything is left. Never claim DONE for unfinished work.
 - Never change executable logic. No statements, signatures, imports.
 - Docstrings/comments in code files allowed. Logic lines untouched.
 - If a docstring edit would require logic change → `SKIP` that item, report.

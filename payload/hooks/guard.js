@@ -25,11 +25,17 @@
  *                         model_max/effort_max. Una autorización del humano levanta cada límite.
  *   guard.js spawn-start  SubagentStart: convierte la reserva en cupo activo (por agent_id) y le
  *                         informa al agente modelo, effort, modo y autorizaciones de esta corrida.
+ *                         Antes de contar cupos libera los de agentes que ya terminaron sin SubagentStop
+ *                         (límite de turnos, error, cancelación): lo sabe por el aviso de fin (endedAgents).
+ *                         Huérfano: el humano escribe "liberar T-001".
  *   guard.js spawn-done   SubagentStop: registra el veredicto de code-reviewer; libera el cupo de ese agent_id y anota el transcript del
  *                         subagente en ~/.claude/tools/usage-log.jsonl (lo lee usage-report.js).
  *
  * Un Agent rechazado o que no arranca nunca dispara SubagentStart: su reserva vence
  * sola en PENDING_TTL y no deja el cupo tomado media hora.
+ *
+ *   loop y write-guard cuentan los turnos de cada subagente (turnGate): avisan cerca del final y reservan
+ *   el último para el reporte. El tope se duplica con level hard|max.
  *
  *   guard.js write-guard  PreToolUse Edit|Write|NotebookEdit: el tech-leader (claude --agent) solo
  *                         puede escribir .gdc/plan.json. Nunca código, tests ni docs.
@@ -136,6 +142,61 @@ function loadSpawns(file, now) {
   for (const [k, v] of Object.entries(st.active || {})) if (now - ts(v) < TTL_MS) active[k] = v;
   const pending = (Array.isArray(st.pending) ? st.pending : []).filter((v) => now - ts(v) < PENDING_MS);
   return { active, pending, briefs: st.briefs || {} };
+}
+
+// Claude Code no dispara SubagentStop cuando un agente se corta por límite de turnos, falla o lo cancelan: lo único que
+// queda es el aviso de fin en el transcript de quien lo lanzó. Libera los cupos cuyo aviso es posterior a su arranque.
+// No cuentan los avisos de "sigue con trabajo propio en segundo plano" (llega otro al terminar) ni un aviso citado
+// adentro de un reporte o de la salida de una herramienta. Ante la duda, el cupo queda tomado.
+const TAIL = 16 * 1024 * 1024;
+function endedAgents(p, active) {
+  const main = String(p.transcript_path || '');
+  const files = [main, p.agent_transcript_path, p.agent_id && agentTranscript(p, p.agent_id)].filter(Boolean);
+  const out = new Set();
+  for (const f of new Set(files)) {
+    let txt = '';
+    try {
+      const fd = fs.openSync(f.startsWith('~') ? path.join(os.homedir(), f.slice(1)) : f, 'r');
+      try {
+        const size = fs.fstatSync(fd).size;
+        const buf = Buffer.alloc(Math.min(size, TAIL));
+        txt = buf.toString('utf8', 0, fs.readSync(fd, buf, 0, buf.length, size - buf.length));
+      } finally { fs.closeSync(fd); }
+    } catch (e) { continue; }
+    for (const line of txt.split('\n')) {
+      if (!line.includes('<task-notification>')) continue;
+      let j;
+      try { j = JSON.parse(line); } catch (e) { continue; } // línea cortada
+      const c = j.type === 'queue-operation' && j.operation === 'enqueue' ? j.content : j.type === 'user' && j.message ? j.message.content : '';
+      if (typeof c !== 'string' || !c.startsWith('<task-notification>')) continue;
+      const head = c.split('<result>')[0];
+      const id = (/<task-id>([^<]+)<\/task-id>/.exec(head) || [])[1];
+      const v = id && Object.prototype.hasOwnProperty.call(active, id) && active[id];
+      if (!v || !/<status>(completed|failed|killed|stopped)<\/status>/.test(head) || /background work of its own still running/.test(head)) continue;
+      if (Date.parse(j.timestamp) > ((v && v.ts) || 0)) out.add(id);
+    }
+  }
+  return [...out];
+}
+const agentTranscript = (p, id) => String(p.transcript_path || '').replace(/\.jsonl$/, '') + '/subagents/agent-' + id + '.jsonl';
+
+// Saca cupos por agent_id y anota su consumo, como haría SubagentStop.
+function freeSlots(p, ids) {
+  if (!ids.length) return [];
+  const file = statePath(p.session_id, 'spawns.json');
+  const gone = withLock(file, () => {
+    const st = loadSpawns(file, Date.now());
+    const l = ids.filter((id) => st.active[id]).map((id) => [id, st.active[id]]);
+    l.forEach(([id]) => { delete st.active[id]; });
+    if (l.length) save(file, st);
+    return l;
+  });
+  for (const [id, v] of gone) logUsage(Object.assign({}, p, { agent_id: id, agent_type: (v && v.type) || '', agent_transcript_path: agentTranscript(p, id) }), v);
+  return gone.map(([, v]) => v);
+}
+function reap(p) {
+  const { active } = loadSpawns(statePath(p.session_id, 'spawns.json'), Date.now());
+  if (Object.keys(active).length) freeSlots(p, endedAgents(p, active));
 }
 
 // Subagentes del equipo: no pueden bajar ni instalar herramientas por su cuenta.
@@ -402,6 +463,7 @@ const WORKERS = new Set(['dev-coder', 'debugger', 'unit-tester', 'qa', 'ui-desig
 
 function powerGate(p, info, level) {
   const ti = p.tool_input || {};
+  if (LEVEL_MIN[level]) info.level = level;
   info.model = String(ti.model || '').toLowerCase();
   info.effort = String(ti.effort || '').toLowerCase();
   const ctx = projectCtx(p);
@@ -435,23 +497,28 @@ const teamKind = (v) => (v.type === 'debugger' ? 'solo'
     : v.type === 'code-reviewer' || (v.type === 'ui-designer' && v.mode !== 'apply') ? 'read' : 'code');
 const who = (v) => v.type + (v.task ? ' ' + v.task : '');
 const working = (p, except) => {
+  reap(p);
   const st = loadSpawns(statePath(p.session_id, 'spawns.json'), Date.now());
   if (except) delete st.active[except];
   return Object.values(st.active).concat(st.pending).filter((v) => v && typeof v === 'object' && v.type);
 };
 
+// Cómo salir si el registro quedó huérfano: el aviso de fin llegó y no se pudo leer.
+const stuck = (l) => ' Si el aviso de fin ya llegó y esto sigue igual, el registro quedó huérfano: pedir al humano que escriba: liberar ' +
+  l.map((o) => o.task || o.type).join(' | liberar ') + '. Si no, vence solo a los ' + Math.round(TTL_MS / 60000) + ' minutos de arrancar.';
+
 function teamGate(p, info, changed) {
-  const wait = (why) => block('BLOQUEADO (equipo): ' + why + '. No es un error ni cuenta como reintento: lanzar otra cosa que esté lista, o esperar el aviso y relanzar.');
+  const wait = (why, o) => block('BLOQUEADO (equipo): ' + why + '. No es un error ni cuenta como reintento: lanzar otra cosa que esté lista, o esperar el aviso y relanzar.' + (o ? stuck([o]) : ''));
   const kind = teamKind(info);
   for (const o of working(p)) {
     const ok = teamKind(o);
     if (kind === 'read' && ok === 'read') continue;
-    if (info.task && info.task === o.task) wait(who(o) + ' sigue trabajando en ese task');
-    if (kind === 'read' && !info.task && info.type === 'code-reviewer') wait('la revisión de cierre necesita que terminen todos (' + who(o) + ')');
+    if (info.task && info.task === o.task) wait(who(o) + ' sigue trabajando en ese task', o);
+    if (kind === 'read' && !info.task && info.type === 'code-reviewer') wait('la revisión de cierre necesita que terminen todos (' + who(o) + ')', o);
     if (kind === 'read' || ok === 'read') continue;
-    if (kind === 'solo' || ok === 'solo') wait('debugger edita y corre tests, va solo; está trabajando ' + who(o));
-    if (kind !== ok) wait((kind === 'test' ? 'los tests se escriben cuando nadie está cambiando código' : 'hay tests corriendo sobre el código actual') + '; está trabajando ' + who(o));
-    if (info.type === 'qa' && o.type === 'qa') wait('dos qa a la vez chocan en el puerto de la app');
+    if (kind === 'solo' || ok === 'solo') wait('debugger edita y corre tests, va solo; está trabajando ' + who(o), o);
+    if (kind !== ok) wait((kind === 'test' ? 'los tests se escriben cuando nadie está cambiando código' : 'hay tests corriendo sobre el código actual') + '; está trabajando ' + who(o), o);
+    if (info.type === 'qa' && o.type === 'qa') wait('dos qa a la vez chocan en el puerto de la app', o);
   }
   const op = /^(dev-coder|devops)$/.test(info.type) && info.task && openPlan(p.cwd);
   const t = op && op.L.find(op.plan, info.task);
@@ -585,7 +652,7 @@ function fileOwner(p, rel, mine) {
   const busy = op.plan.tasks.filter((t) => t.id !== mine && op.L.inFlight(t));
   const own = op.L.find(op.plan, mine);
   if (own && op.L.claimed(own).has(rel)) return '';
-  const other = busy.find((t) => op.L.claimed(t).has(rel));
+  const other = busy.find((t) => op.L.covers(t, rel));
   if (other) return other.id;
   const file = statePath(p.session_id, 'claims.json');
   return withLock(file, () => {
@@ -608,6 +675,32 @@ function addTests(p, n) {
     save(file, st);
     return v.tests;
   });
+}
+
+// Turnos por agente. Al cortar por maxTurns, Claude Code no le avisa al agente y se pierde el reporte: este tope llega
+// antes, avisa y deja lugar para reportar. maxTurns no se puede elegir por llamada; por eso el del agente alcanza para
+// el level más alto (el doble) y el que manda es este.
+const TURNS = { 'dev-coder': 15, debugger: 15, 'unit-tester': 20, qa: 25, 'ui-designer': 20, 'code-reviewer': 15, devops: 25, documenter: 10 };
+function turnGate(p) {
+  const base = p.agent_id && TURNS[p.agent_type];
+  const rec = base && activeRecord(p);
+  if (!rec) return;
+  const max = LEVEL_MIN[rec.level] ? base * 2 : base;
+  const seen = new Set();
+  try {
+    for (const l of fs.readFileSync(agentTranscript(p, p.agent_id), 'utf8').split('\n')) {
+      if (!l.includes('"assistant"')) continue;
+      try {
+        const j = JSON.parse(l);
+        if (j.type === 'assistant' && j.message && Date.parse(j.timestamp) >= rec.ts) seen.add(j.message.id);
+      } catch (e) { /* línea cortada */ }
+    }
+  } catch (e) { return; } // sin transcript: queda el maxTurns del agente
+  const left = max - seen.size;
+  if (left <= 1) block('TURNOS: se acabaron (' + max + '). No llamar más herramientas: responder ahora con el reporte en el formato de Output. ' + (p.agent_type === 'code-reviewer'
+    ? 'Algo sin revisar → en lugar de VERDICT, "BLOCKED: <task_id> — out of turns, not reviewed: <archivos>". Nunca ship sobre código sin leer.'
+    : 'Sin terminar → agregar "PARTIAL: <task_id> — done: <hecho, con changed> — missing: <qué falta>". Nunca DONE si falta algo.'));
+  if (left <= 4) process.stdout.write(JSON.stringify({ hookSpecificOutput: { hookEventName: 'PreToolUse', additionalContext: 'TURNOS: quedan ' + left + ' de ' + max + ', y el último es para el reporte. Cerrar lo empezado; no abrir nada nuevo.' } }));
 }
 
 function scopedWrite(p) {
@@ -718,6 +811,7 @@ function reviewDone(p) {
 
 const modes = {
   'write-guard'(p) {
+    turnGate(p);
     const ti = p.tool_input || {};
     const target = String(ti.file_path || ti.notebook_path || ti.path || '');
     if (/gdc-(approvals|commit|verify|trust)\.json$|[\\/]?\.gdc[\\/](setup|config)\.json$|[\\/]gdc\.json$|[\\/]claude-guard[\\/]/.test(target)) block('BLOQUEADO: las autorizaciones las da el humano desde el chat, y la evidencia la escribe verify.js. Reglas del proyecto: tools/rules.js.');
@@ -780,6 +874,13 @@ const modes = {
         out.push('autorizaciones de la sesión revocadas');
         continue;
       }
+      const lib1 = /^(?:liberar|libero|release)\s+(t-\d+|[a-z]+(?:-[a-z]+)?)$/.exec(s);
+      if (lib1 && (managed || CREW.has(lib1[1]))) {
+        const { active } = loadSpawns(statePath(p.session_id, 'spawns.json'), Date.now());
+        const l = freeSlots(p, Object.keys(active).filter((id) => active[id].task === lib1[1].toUpperCase() || active[id].type === lib1[1]));
+        out.push(l.length ? 'cupo liberado por el humano: ' + l.map(who).join(', ') + ' → se puede relanzar; revisar antes git diff por cambios parciales' : 'no hay ningún agente registrado como activo con ' + lib1[1]);
+        continue;
+      }
       const g = parseGrant(line);
       if (!g || (g.error && !managed)) break;
       if (g.error) {
@@ -812,6 +913,9 @@ const modes = {
   },
 
   ctx(p) {
+    // En primer plano no hay aviso de fin: la respuesta de la herramienta ya es el final.
+    const r = p.tool_response;
+    if (r && r.agentId && r.status === 'completed') freeSlots(p, [String(r.agentId)]);
     if (!isMainThread(p)) return;
     if (!openPlan(p.cwd)) return;
     const file = statePath(p.session_id, 'ctx.json');
@@ -835,6 +939,7 @@ const modes = {
   },
 
   loop(p) {
+    turnGate(p);
     if (p.tool_name === 'Bash') gitGuard(p); // git de escritura y autorizaciones: ninguna regla los habilita
     // Leer y buscar no tienen reglas propias: solo se mira si hay un hook del proyecto (esto corre en cada llamada).
     const x = p.tool_name === 'Bash' || hasHook(p.cwd) ? rulesOf(p) : null;
@@ -901,6 +1006,7 @@ const modes = {
   },
 
   'spawn-pre'(p) {
+    reap(p);
     const info = flowGate(p); // bloquea si el brief viola el flujo
     const file = statePath(p.session_id, 'spawns.json');
     const now = Date.now();
@@ -919,7 +1025,7 @@ const modes = {
     if (busy >= 0) {
       block(
         'BLOQUEADO: ya hay ' + busy + ' subagentes activos (máximo ' + max + '). ' +
-        'Esperar el aviso de que terminó uno y relanzar.'
+        'Esperar el aviso de que terminó uno y relanzar.' + stuck(working(p))
       );
     }
   },
@@ -971,10 +1077,12 @@ const modes = {
       const id = String(p.agent_id || '');
       if (id && st.active[id]) delete st.active[id];
       else {
-        // sin agent_id reconocible: liberar el más viejo
-        const t = (v) => (typeof v === 'number' ? v : (v && v.ts) || 0);
-      const oldest = Object.keys(st.active).sort((a, b) => t(st.active[a]) - t(st.active[b]))[0];
-        if (oldest) delete st.active[oldest];
+        // Sin cupo propio (ya liberado, o un agente que no es del equipo): nunca soltar el de otro que sigue activo.
+        // Solo el que arrancó sin agent_id, o el único de su tipo si el que falta es el id de este aviso.
+        const same = Object.keys(st.active).filter((k) => (st.active[k] || {}).type === String(p.agent_type || ''));
+        const anon = same.filter((k) => k.startsWith('anon-'));
+        const mine = anon.length ? anon[0] : !id && same.length === 1 ? same[0] : '';
+        if (mine) delete st.active[mine];
       }
       save(file, st);
     });

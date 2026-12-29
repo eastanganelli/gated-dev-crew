@@ -11,7 +11,8 @@
  *                                               level phase api sensitive why
  *   node plan.js add "<título>" [k=v…]       agrega un task (crea el plan si no hay)
  *   node plan.js drop T-001                  descarta un task
- *   node plan.js note "<línea>"              decisión o contexto para la próxima sesión (quedan 5)
+ *   node plan.js note "<línea>"              decisión o contexto para la próxima sesión (quedan 5; máximo 600 caracteres).
+ *                                            Si nombra solo tasks ya cerrados, next la marca [obsoleta]
  *   node plan.js human "<línea>"             pendiente para el humano (se informa en el chat)
  *   node plan.js wait | ok                   plan esperando / con OK del humano
  *   node plan.js close                       borra el plan (exige que no queden tasks)
@@ -98,6 +99,13 @@ function need() {
   }
   return p;
 }
+const MAX_LINE = 600;
+// Cortarla perdería instrucciones sin que nadie se entere: se rechaza.
+function line() {
+  const s = args.join(' ').trim();
+  if (s.length > MAX_LINE) throw new Error('la línea tiene ' + s.length + ' caracteres y el máximo es ' + MAX_LINE + ': acortarla o partirla en dos. No se guardó');
+  return s;
+}
 const maxNow = () => P.parallelMax(P.loadConfig(root));
 const holds = (l) => l.map((h) => h.t.id + ' (' + h.why + ')').join(' · ');
 const task = (p, id) => {
@@ -112,6 +120,7 @@ const cmds = {
     store(p);
     exclude();
     print('ok ' + L.summary(p));
+    L.oversized(root, p).forEach((x) => print('AVISO: ' + x));
     const max = maxNow();
     const w = L.waves(p, max);
     if (p.tasks.length > 1) {
@@ -123,7 +132,10 @@ const cmds = {
   next() {
     const p = need();
     print(L.summary(p));
-    if (p.notes.length) print('notas: ' + p.notes.join(' | '));
+    if (p.notes.length) print('notas: ' + p.notes.map((n) => {
+      const old = L.staleRefs(p, n);
+      return (old.length ? '[obsoleta: ' + old.join(', ') + (old.length > 1 ? ' ya no están abiertos] ' : ' ya no está abierto] ') : '') + n;
+    }).join(' | '));
     if (p.wait) return print('ESPERA: falta el OK del humano al plan');
     const show = (t) => print(JSON.stringify(Object.assign({}, t, { pre: undefined })));
     const busy = p.tasks.filter(L.inFlight);
@@ -204,13 +216,14 @@ const cmds = {
   },
   note() {
     const p = need();
-    p.notes = p.notes.concat(args.join(' ').slice(0, 300)).slice(-5);
+    p.notes.push(line());
+    while (p.notes.length > 5) p.notes.splice(Math.max(0, p.notes.slice(0, -1).findIndex((n) => L.staleRefs(p, n).length)), 1); // primero, las obsoletas
     store(p);
     print('ok');
   },
   human() {
     const p = need();
-    const s = args.join(' ').slice(0, 300);
+    const s = line();
     if (!p.human.includes(s)) p.human.push(s);
     store(p);
     print('ok');

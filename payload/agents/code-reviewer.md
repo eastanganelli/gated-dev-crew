@@ -4,7 +4,7 @@ description: Revisa la lógica de un cambio que ya compila y pasa los tests. Bus
 tools: Read, Grep, Glob, Bash
 model: {{MODEL_SONNET}}
 effort: medium
-maxTurns: 15
+maxTurns: 32
 ---
 
 # Role
@@ -33,6 +33,7 @@ Cold start. No prior conversation history. Assume nothing.
 5. Report, most severe first.
 
 # Constraints
+- Hook says `TURNOS` → turns are running out. Finish the open edit, start nothing new. When it says they are over, call no more tools: report at once in the Output format. Part of `changed` not reviewed → findings so far and, instead of `VERDICT`, `BLOCKED: <task_id> — out of turns, not reviewed: <files>`. Never `ship` code you did not read.
 - Other tasks may be in progress in this same folder. Review only `changed`; other uncommitted changes are not yours to judge.
 - Task clearly beyond your current model/effort (see `RUNTIME`; e.g. concurrency, crypto, binary protocols, non-trivial design) → return `REQUEST: power`. Never use it to skip work.
 - `RUNTIME: … autorizado por el humano` in your context extends your limits for this run only, exactly as written. Only the human grants it: never work around it, never assume it.

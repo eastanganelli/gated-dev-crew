@@ -5,7 +5,7 @@
 Fixes the failure, not the test and not the architecture, and verifies the fix itself.
 
 - **Input**: a `FAIL` block from [`verify.js`](../tools/verify.md), `unit-tester` or `qa` (`build-fail`, `test-fail` or `PROD BUG`), `SECRET`/`SAST` lines from [`verify.js`](../tools/verify.md) or [`sec-scan.js`](../tools/sec-scan.md), or `REVIEW` lines from [`code-reviewer`](code-reviewer.md), plus `test_cmd`. `A11Y` failures go to `ui-designer`, `SCA` findings go to you.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / high (Opus / high for hard tasks), max 15 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / high (Opus / high for hard tasks), max 15 turns (twice that with `level: hard`).
 
 ## Workflow
 

@@ -6,7 +6,7 @@ Lee la lógica de un cambio que ya compila y pasa sus tests, y reporta solo lo q
 
 - **Corre**: cuando [`verify.js`](../tools/verify.md) imprime `SIGUE: code-reviewer`, es decir, si el cambio toca código y es grande o crítico según la [Política de git](../git-policy.md#qué-es-grande-o-crítico). Una vez por task. También una vez al cierre del plan, sobre todo el diff, salvo que el plan haya tenido un solo task y ya esté revisado.
 - **Entrada**: `task_id` (`CIERRE` al cerrar el plan), `goal`, `changed`, `acceptance`, `sensitive`, y `base` en el cierre. Nunca recibe reportes de otros agentes.
-- **Herramientas**: `Read`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Opus / high con `level: hard`), máx. 15 turnos.
+- **Herramientas**: `Read`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Opus / high con `level: hard`), máx. 15 turnos (el doble con `level: hard`).
 
 ## Flujo
 
