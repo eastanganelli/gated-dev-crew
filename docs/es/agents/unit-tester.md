@@ -6,7 +6,7 @@ Tests unitarios de un task, y solo de lo que cambió. Los tests de UI y de API n
 
 - **Corre**: paso c, después de `dev-coder DONE`. Solo con tipos `feat`, `fix` y `test`.
 - **Entrada**: `task_id`, `mode`, `changed`, `test_cmd`, `acceptance`, opcional `cov_cmd`.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Haiku / low en `run`), máx. 20 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Haiku / low en `run`), máx. 20 turnos (el doble con `level: hard`).
 
 ## Modos
 

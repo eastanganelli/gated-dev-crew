@@ -17,6 +17,10 @@ node ~/.claude/tools/plan.js drop T-001 | note "…" | human "…" | wait | ok |
 
 `deps=T-001,T-002` lists the tasks that must be committed first. Unknown tasks, cycles and dependencies on a later phase are rejected. Dropping a task removes it from the `deps` of the others.
 
+`check` warns (without rejecting) when a task declares folders or more than 5 files. A folder clashes with everything inside it.
+
+`note` and `human` take up to 600 characters; a longer line is rejected. The last 5 notes are kept, and those that only name closed tasks, which `next` marks `[obsoleta]`, go first.
+
 Task states: `todo`, `doing`, `done` (not committed yet), `review` (waiting for your OK), `blocked`. `done` requires `doing` first: that is when it records which files you already had modified.
 
 The plan files are excluded through `.git/info/exclude`, without touching your `.gitignore`.

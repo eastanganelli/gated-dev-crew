@@ -6,7 +6,7 @@ Reads the logic of a change that already builds and passes its tests, and report
 
 - **Runs**: when [`verify.js`](../tools/verify.md) prints `SIGUE: code-reviewer`, that is, when the change touches code and is large or critical by the [Git policy](../git-policy.md#what-counts-as-large-or-critical). Once per task. Also once at plan close over the whole diff, unless the plan had a single task that was already reviewed.
 - **Input**: `task_id` (`CIERRE` at plan close), `goal`, `changed`, `acceptance`, `sensitive`, `base` at close. It never receives reports from other agents.
-- **Tools**: `Read`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Opus / high for `level: hard`), max 15 turns.
+- **Tools**: `Read`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Opus / high for `level: hard`), max 15 turns (twice that with `level: hard`).
 
 ## Workflow
 

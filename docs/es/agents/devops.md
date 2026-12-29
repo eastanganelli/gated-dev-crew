@@ -5,7 +5,7 @@
 Arma y repara cómo se compila, depura, prueba y entrega el proyecto: pipelines locales, comandos de debug, contenedores y pipelines de GitHub Actions, GitLab CI y Azure Pipelines. Los mismos pasos corren en tu máquina, en un contenedor y en la nube.
 
 - **Entrada**: `goal`, `targets` (`local`, `debug`, `container`, `github`, `gitlab`, `azure`), `files`, `acceptance`; opcionales `findings` (el error de un pipeline en rojo) y `cwd`.
-- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Opus / high en tasks difíciles), máx. 25 turnos.
+- **Herramientas**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Modelo Sonnet 5.6 / medium (Opus / high en tasks difíciles), máx. 25 turnos (el doble con `level: hard`).
 - **Para usarlo sin un plan**: `/gdc-devops local`, `/gdc-devops github`, o `/gdc-devops` y el error de un pipeline en rojo.
 
 ## Qué hace

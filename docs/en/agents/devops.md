@@ -5,7 +5,7 @@
 Writes and repairs how the project is built, debugged, tested and packaged: local pipelines, debug commands, containers and pipelines for GitHub Actions, GitLab CI and Azure Pipelines. The same steps run on your machine, in a container and in the cloud.
 
 - **Input**: `goal`, `targets` (`local`, `debug`, `container`, `github`, `gitlab`, `azure`), `files`, `acceptance`; optional `findings` (the error of a red pipeline) and `cwd`.
-- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Opus / high on hard tasks), max 25 turns.
+- **Tools**: `Read`, `Write`, `Edit`, `Grep`, `Glob`, `Bash`. Model Sonnet 5.6 / medium (Opus / high on hard tasks), max 25 turns (twice that with `level: hard`).
 - **To use it without a plan**: `/gdc-devops local`, `/gdc-devops github`, or `/gdc-devops` and the error of a red pipeline.
 
 ## What it does

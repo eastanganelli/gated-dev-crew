@@ -40,6 +40,14 @@ Deja trabajar a varios agentes a la vez solo cuando es seguro: la tabla está en
 
 **Dueño de cada archivo** (`write-guard`): un archivo es del task abierto que lo lista, o del primero que lo escribe. Un agente de otro task recibe `lo está usando T-00N`. Cuando arrancan juntos varios agentes del mismo tipo, el hook los distingue leyendo el `task_id` en el transcript de cada uno; si no puede, no aplica la propiedad.
 
+Un agente ocupa su cupo hasta que termina. Claude Code no siempre dispara SubagentStop (por ejemplo, al llegar al límite de turnos): en ese caso el hook lee el aviso de fin en el transcript de la sesión. Si el aviso llegó y el cupo sigue tomado, escribí `liberar T-001` (o `liberar qa`, si no tiene task). Asegurate de que ese agente ya no esté trabajando.
+
+Dos tasks chocan si nombran el mismo archivo o si uno nombra una carpeta que contiene lo del otro.
+
+## Turnos
+
+El hook cuenta los turnos de cada subagente. Cuando quedan 4 le avisa, y el último queda solo para el reporte: si falta algo, lo dice en una línea `PARTIAL`. El tope es 15 para `dev-coder`, `debugger` y `code-reviewer`, 20 para `unit-tester` y `ui-designer`, 25 para `qa` y `devops`, y 10 para `documenter`. Con `level: hard` o `max` se duplica. El `maxTurns` de cada agente es más alto a propósito: es el respaldo, y corta sin reporte.
+
 ## Gate de potencia
 
 Vale para todos los agentes: `level: hard|max` en el brief exige el `model`/`effort` que corresponde, y pasar `model_max`/`effort_max` exige tu autorización. Ver [Configuración](configuration.md#potencia-por-task).
@@ -57,6 +65,7 @@ Las escribís vos en el chat, al principio del mensaje. El modelo no puede escri
 | `autorizo consola docker build` | El Tech Leader corre ese comando, con cualquier argumento, sin preguntar |
 | `autorizo consola` | Lo mismo para cualquier comando |
 | `revocar` | Las quita todas |
+| `liberar T-001` | Suelta el cupo de un agente que ya terminó y quedó registrado como activo |
 
 Con ID de task valen solo para ese task. Duran esta sesión: `/clear`, un chat nuevo o `--resume` empiezan sin ninguna. Cuando un agente necesita una devuelve `REQUEST: mode`, y el Tech Leader te da la frase exacta. `aprobar T-003` es para commits: ver [Política de git](git-policy.md#aprobar). `aprobar comandos` guarda los comandos del proyecto que propuso [`init.js`](tools/init.md).
 

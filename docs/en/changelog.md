@@ -2,6 +2,15 @@
 
 **English** · [Español](../es/changelog.md) · [Docs index](README.md)
 
+## 3.3.0
+
+- **An agent that was cut off no longer stalls the plan**: when it ends by turn limit, error or cancellation, its slot is freed on its own. If it is still taken, write `liberar T-001`. See [Team gate](hooks.md#team-gate).
+- **An agent out of turns hands over what it did**: the hook warns it in advance and keeps the last turn for the report. With `level: hard` or `max` it gets twice as many. See [Turns](hooks.md#turns).
+- Fixed: one agent finishing could free the slot of another that was still working.
+- Fixed: `plan.js` and the hook did not see that a folder and something inside it overlap, and listed both tasks as ready at once.
+- `plan.js check` warns when a task declares folders or more than 5 files.
+- `plan.js note` and `human` reject a line over 600 characters instead of cutting it, and `next` marks notes about tasks already closed.
+
 ## 3.2.0
 
 - **The Tech Leader can use the console**: it runs `node`, `npm run`, `npm test`, the project's commands and anything that only looks around. Before, it only had git and the crew's tools.

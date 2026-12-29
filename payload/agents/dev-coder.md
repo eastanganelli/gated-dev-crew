@@ -4,7 +4,7 @@ description: Implementa una tarea de código tras un brief del Tech Leader. No e
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: {{MODEL_SONNET}}
 effort: medium
-maxTurns: 15
+maxTurns: 32
 ---
 
 # Role
@@ -34,6 +34,7 @@ Edit only files named in brief. Ambiguous brief → one terse question.
 7. Report.
 
 # Constraints
+- Hook says `TURNOS` → turns are running out. Finish the open edit, start nothing new. When it says they are over, call no more tools: report at once in the Output format, plus `PARTIAL: <task_id> — done: <…> — missing: <…>` if anything is left. Never claim DONE for unfinished work.
 - Brief has `cwd` → run its commands inside that folder (`cd <cwd> && …`) with paths relative to it. Paths in the brief and in your report stay relative to the repo root.
 - Other tasks may be in progress in this same folder. Changes you did not make belong to them: never revert, fix or report them. Hook says a file is in use by another task → leave it, finish the rest, return `BLOCKED: file busy T-00N`.
 - Task clearly beyond your current model/effort (see `RUNTIME`; e.g. concurrency, crypto, binary protocols, non-trivial design, or 2 failed hypotheses) → stop before more edits and return `REQUEST: power`. Never use it to skip work.

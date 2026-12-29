@@ -7,6 +7,10 @@ const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
 
+// Windows puede dar la carpeta temporal en formato corto (USUARI~1) y git responde con la larga: usar siempre la larga.
+const TMP = fs.realpathSync.native(os.tmpdir());
+Object.assign(process.env, process.platform === 'win32' ? { TEMP: TMP, TMP } : { TMPDIR: TMP });
+
 const ROOT = path.resolve(__dirname, '..');
 const TOOLS = path.join(ROOT, 'payload', 'tools');
 const GUARD = path.join(ROOT, 'payload', 'hooks', 'guard.js');
@@ -737,6 +741,151 @@ test('equipo: varios dev-coder a la vez, cada uno en lo suyo', () => {
   assert.strictEqual(spawn('qa', 'T-002', 'mode: run\nsurface: api').status, 0, 'tests a la vez');
   assert.match(spawn('qa', 'T-004', 'mode: run\nsurface: api').stderr, /puerto/);
   assert.match(spawn('dev-coder', 'T-004').stderr, /tests corriendo/);
+});
+
+// Un proyecto con dos tasks y una sesión con transcripts como los que deja Claude Code.
+function team(files) {
+  const dir = repo({ 'src/a.js': 'a\n', 'CLAUDE.md': 'build_cmd: node -e 0\nsecrets_cmd: none\nproject_type: library\nproject_structure: src\nproject_context: prueba\n' });
+  const home = fs.mkdtempSync(path.join(TMP, 'gdc-tt-'));
+  const main = path.join(home, 's.jsonl');
+  const S = { session_id: path.basename(home), cwd: dir, transcript_path: main };
+  files.forEach((f, i) => plan(dir, ['add', 'feat: t' + i, 'files=' + f]));
+  fs.mkdirSync(path.join(home, 's', 'subagents'), { recursive: true });
+  const sub = (id) => path.join(home, 's', 'subagents', 'agent-' + id + '.jsonl');
+  const line = (f, o) => fs.appendFileSync(f, JSON.stringify(o) + '\n');
+  return {
+    dir, S, main, line,
+    spawn: (type, task, extra, ti) => hook('spawn-pre', Object.assign({ tool_name: 'Agent', tool_input: Object.assign({ subagent_type: type, prompt: 'task_id: ' + task + '\n' + (extra || '') }, ti) }, S)),
+    start(id, type, task) {
+      line(sub(id), { type: 'user', message: { content: 'task_id: ' + task } });
+      return hook('spawn-start', Object.assign({ agent_id: id, agent_type: type }, S));
+    },
+    stop: (id, type) => hook('spawn-done', Object.assign({ agent_id: id, agent_type: type }, S)),
+    turns(id, from, to) {
+      for (let i = from; i <= to; i++) line(sub(id), { type: 'assistant', timestamp: new Date().toISOString(), message: { id: 'm' + i, role: 'assistant' } });
+    },
+    notify: (id, status, summary, note, result) => line(main, { type: 'queue-operation', operation: 'enqueue', timestamp: new Date().toISOString(),
+      content: '<task-notification>\n<task-id>' + id + '</task-id>\n<status>' + status + '</status>\n<summary>' + summary + '</summary>\n<note>' + (note || '') + '</note>\n<result>' + (result || '') + '</result>\n</task-notification>' }),
+    say: (prompt) => hook('user-prompt', Object.assign({ prompt }, S)).stdout,
+    active: () => Object.keys(JSON.parse(fs.readFileSync(path.join(TMP, 'claude-guard', S.session_id, 'spawns.json'), 'utf8')).active).sort(),
+  };
+}
+
+test('equipo: el cupo se libera al terminar por límite de turnos, error o cancelación (sin SubagentStop)', () => {
+  for (const [status, summary] of [['completed', 'Agent "x" stopped at its 15-turn limit (partial result)'], ['failed', 'Agent "x" failed: stalled'], ['killed', 'Agent "x" was stopped by user']]) {
+    const t = team(['src/a.js']);
+    t.spawn('dev-coder', 'T-001');
+    t.start('A', 'dev-coder', 'T-001');
+    assert.match(t.spawn('dev-coder', 'T-001').stderr, /sigue trabajando en ese task/, 'activo: bloquea');
+    t.notify('A', status, summary);
+    assert.strictEqual(t.spawn('dev-coder', 'T-001').status, 0, summary);
+    assert.deepStrictEqual(t.active(), []);
+    // retomado después del aviso: vuelve a ocupar su lugar
+    t.start('A', 'dev-coder', 'T-001');
+    assert.match(t.spawn('dev-coder', 'T-001').stderr, /sigue trabajando/, 'un aviso viejo no libera la corrida nueva');
+  }
+});
+
+test('equipo: solo un aviso real del propio agente libera su cupo', () => {
+  const t = team(['src/a.js', 'src/b.js']);
+  t.spawn('dev-coder', 'T-001');
+  t.start('A', 'dev-coder', 'T-001');
+  t.notify('Z', 'completed', 'otro', '', '<task-notification><task-id>A</task-id><status>completed</status>');
+  t.line(t.main, { type: 'user', timestamp: new Date().toISOString(), message: { content: [{ type: 'tool_result', content: '<task-notification><task-id>A</task-id><status>completed</status>' }] } });
+  t.notify('A', 'completed', 'Agent "x" stopped', 'This agent stopped with background work of its own still running. It may resume on its own');
+  assert.match(t.spawn('dev-coder', 'T-001').stderr, /sigue trabajando[\s\S]*liberar T-001/, 'bloquea y dice cómo salir');
+  // SubagentStop de un agente que no tiene cupo no libera el de otro
+  t.stop('Z', 'dev-coder');
+  t.stop('Y', '');
+  assert.deepStrictEqual(t.active(), ['A']);
+  t.stop('', 'unit-tester');
+  assert.deepStrictEqual(t.active(), ['A']);
+  // salida para un registro huérfano: la escribe el humano
+  assert.match(t.say('liberar T-002'), /no hay/);
+  assert.match(t.say('liberar T-001'), /GDC: .*dev-coder T-001/);
+  assert.deepStrictEqual(t.active(), []);
+  t.start('B', 'dev-coder', 'T-001');
+  t.stop('B', 'dev-coder');
+  assert.deepStrictEqual(t.active(), []);
+});
+
+test('turnos: reserva el último para el reporte, y el tope depende del level', () => {
+  const t = team(['src/a.js']);
+  const read = (id, type, tool) => hook(tool === 'Write' ? 'write-guard' : 'loop', Object.assign({ agent_id: id, agent_type: type, tool_name: tool || 'Read', tool_input: { file_path: 'src/a.js', offset: Math.random(), content: 'x' } }, t.S));
+  t.spawn('dev-coder', 'T-001');
+  t.start('A', 'dev-coder', 'T-001');
+  t.turns('A', 1, 10);
+  assert.strictEqual(read('A', 'dev-coder').stdout, '');
+  t.turns('A', 11, 11);
+  assert.match(read('A', 'dev-coder').stdout, /additionalContext.*TURNOS/);
+  t.turns('A', 12, 14);
+  for (const tool of ['Read', 'Write']) {
+    const r = read('A', 'dev-coder', tool);
+    assert.strictEqual(r.status, 2, tool);
+    assert.match(r.stderr, /TURNOS[\s\S]*PARTIAL/);
+  }
+  t.stop('A', 'dev-coder');
+  t.spawn('dev-coder', 'T-001', 'level: hard', { model: 'opus', effort: 'high' });
+  t.start('B', 'dev-coder', 'T-001');
+  t.turns('B', 1, 14);
+  assert.strictEqual(read('B', 'dev-coder').status, 0, 'hard: el doble');
+  t.turns('B', 15, 29);
+  assert.strictEqual(read('B', 'dev-coder').status, 2);
+  // el tope de Claude Code queda por encima del del hook: si no, corta antes del reporte
+  const src = fs.readFileSync(GUARD, 'utf8');
+  for (const [, a, n] of /const TURNS = \{([^}]*)\}/.exec(src)[1].matchAll(/'?([a-z-]+)'?: (\d+)/g)) {
+    const max = +/^maxTurns: (\d+)/m.exec(fs.readFileSync(path.join(ROOT, 'payload/agents', a + '.md'), 'utf8'))[1];
+    assert.ok(max > n * 2, a);
+  }
+});
+
+test('plan: una carpeta choca con lo que tiene adentro', () => {
+  const T = (id, files, extra) => Object.assign({ id, title: 'feat: ' + id.toLowerCase(), files }, extra);
+  for (const [a, b, hit] of [['src/Infra', 'src/Infra/Pg', 1], ['src/Infra/Pg/', './src/Infra', 1], ['src/Infra/**', 'src/Infra/Pg/x.cs', 1], ['.', 'src/a', 1], ['src\\Infra', 'src/Infra/x', 1], ['src/Infra', 'src/InfraTests', 0], ['src/a.js', 'src/a.jsx', 0]]) {
+    assert.strictEqual(!!L.conflict(T('T-001', [a]), T('T-002', [b])), !!hit, a + ' / ' + b);
+    assert.strictEqual(!!L.conflict(T('T-001', [b]), T('T-002', [a])), !!hit, b + ' / ' + a);
+  }
+  const t = team(['src/Infra/Pg', 'src/Infra,src/Domain', 'src/Infra']);
+  assert.match(plan(t.dir, ['check']).stdout, /TANDAS[^\n]*T-001 → T-002 → T-003/);
+  plan(t.dir, ['set', 'T-001', 'doing']);
+  assert.doesNotMatch(plan(t.dir, ['next']).stdout, /LISTO/);
+  assert.match(t.spawn('dev-coder', 'T-002').stderr, /BLOQUEADO \(equipo\): T-002 comparte src\/Infra/, 'control de equipo del hook');
+  t.spawn('dev-coder', 'T-001');
+  t.start('A', 'dev-coder', 'T-001');
+  // otro agente no escribe dentro de la carpeta de un task en curso
+  t.start('B', 'dev-coder', 'T-003');
+  fs.writeFileSync(path.join(TMP, 'claude-guard', t.S.session_id, 'spawns.json'), JSON.stringify({ active: { B: { type: 'dev-coder', task: 'T-003', ts: Date.now(), tests: 0 } }, pending: [] }));
+  assert.match(hook('write-guard', Object.assign({ agent_id: 'B', agent_type: 'dev-coder', tool_name: 'Write', tool_input: { file_path: 'src/Infra/Pg/x.js', content: 'x' } }, t.S)).stderr, /T-001/);
+});
+
+test('plan: avisa tasks demasiado grandes; notas completas y sin restos de tasks cerrados', () => {
+  const dir = repo({ 'src/lib/a.js': 'a\n', 'src/b.js': 'b\n' });
+  plan(dir, ['add', 'feat: chico', 'files=src/b.js']);
+  assert.doesNotMatch(plan(dir, ['check']).stdout, /AVISO/);
+  plan(dir, ['add', 'feat: carpeta', 'files=src/lib']);
+  plan(dir, ['add', 'feat: muchos', 'files=a.js,b.js,c.js,d.js,e.js,f.js']);
+  const c = plan(dir, ['check']);
+  assert.strictEqual(c.status, 0);
+  assert.match(c.stdout, /AVISO: T-002 .*carpeta.*src\/lib/);
+  assert.match(c.stdout, /AVISO: T-003 .*6 archivos/);
+  assert.doesNotMatch(c.stdout, /AVISO: T-001/);
+
+  for (const k of ['note', 'human']) {
+    const r = plan(dir, [k, 'x'.repeat(700)]);
+    assert.strictEqual(r.status, 2, k + ' larga se rechaza');
+    assert.match(r.stderr, /700.*600/);
+  }
+  const long = 'T-002 requiere ' + 'y'.repeat(500) + ' fin';
+  plan(dir, ['note', long]);
+  plan(dir, ['note', 'solo verify.js T-001 y commit']);
+  assert.ok(plan(dir, ['next']).stdout.includes(long), 'entera');
+  assert.doesNotMatch(plan(dir, ['next']).stdout, /obsoleta/);
+  plan(dir, ['drop', 'T-001']);
+  assert.match(plan(dir, ['next']).stdout, /\[obsoleta: T-001 ya no está abierto\] solo verify/);
+  for (let i = 0; i < 4; i++) plan(dir, ['note', 'general ' + i]);
+  const notes = planFile(dir).notes;
+  assert.strictEqual(notes.length, 5);
+  assert.ok(notes.includes(long) && !notes.some((n) => /T-001/.test(n)), 'primero salen las obsoletas');
 });
 
 test('verify: tanda con build compartido y culpable señalado', () => {
